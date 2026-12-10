@@ -1,0 +1,15 @@
+{
+  "name": "storytime-web-driver",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc && node --test"
+  },
+  "dependencies": {
+    "playwright": "^1.65.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,34 @@
+title: Sam saves a shopping list in Notepad
+who: Sam, at home on Windows 11
+shell: [pwsh, -NoProfile, -NonInteractive, -Command]
+drivers:
+  windows: [../../drivers/windows/bin/driver.exe]
+setup:
+  - if (Get-Process | Where-Object Name -eq Notepad) { throw 'Close Notepad first, so the story drives a Notepad of its own' }
+  - if (Test-Path "$env:TEMP\shopping-list.txt") { Remove-Item "$env:TEMP\shopping-list.txt" }
+  - Start-Process notepad
+teardown:
+  - Get-Process | Where-Object { $_.Name -eq 'Notepad' -and $_.MainWindowTitle -match 'shopping[ -]list' } | Stop-Process
+  - if (Test-Path "$env:TEMP\shopping-list.txt") { Remove-Item "$env:TEMP\shopping-list.txt" }
+steps:
+  - do:
+      - type: {window: Notepad, name: Text editor, text: "Shopping list\nEggs\nBread\nApples\n"}
+      - shot: {window: Notepad}
+    expect: Apples
+    caption: Sam opens Notepad and types the shopping list.
+  - do:
+      - click: {window: Notepad, id: File}
+      - click: {window: Notepad, name: Save as}
+      - type: {window: Save as, id: "1001", text: '%TEMP%\shopping-list.txt'}
+      - shot: {window: Save as}
+    expect: shopping-list.txt
+    caption: Sam picks File, Save as, and names the file shopping-list.txt.
+  - do:
+      - click: {window: Save as, name: Save}
+      - shot: {window: Notepad}
+    expect: shopping-list.txt - Notepad
+    caption: Notepad saves the list, and its tab now shows the file's name.
+  - do:
+      - command: Get-Content "$env:TEMP\shopping-list.txt"
+    expect: Bread
+    caption: The file holds the list Sam typed.

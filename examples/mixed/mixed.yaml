@@ -1,0 +1,26 @@
+title: Sam copies her card note into Notepad
+who: Sam, on Windows 11
+shell: [pwsh, -NoProfile, -NonInteractive, -Command]
+drivers:
+  web: [node, ../../drivers/web/driver.ts]
+  windows: [../../drivers/windows/bin/driver.exe]
+setup:
+  - if (Get-Process | Where-Object Name -eq Notepad) { throw 'Close Notepad first' }
+  - Start-Process notepad
+teardown:
+  - Get-Process | Where-Object Name -eq Notepad | Stop-Process
+steps:
+  - driver: web
+    do:
+      - open: {url: ../web/index.html}
+      - type: {window: Get a library card, name: Full name, text: Sam Lee}
+      - click: {window: Get a library card, name: Get my card}
+      - shot: {window: Get a library card}
+    expect: Welcome, Sam Lee.
+    caption: Sam signs up on the library's page.
+  - driver: windows
+    do:
+      - type: {window: Notepad, name: Text editor, text: "Card at Riverside\n"}
+      - shot: {window: Notepad}
+    expect: Card at Riverside
+    caption: Sam notes where to pick up her card.

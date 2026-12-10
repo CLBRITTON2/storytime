@@ -119,10 +119,20 @@ func missingOutIsRejected(t *testing.T) {
 	require.ErrorContains(t, err, "-page and -out are required")
 }
 
+func TestRun(t *testing.T) {
+	t.Run("missingStoryIsRejected", missingStoryIsRejected)
+}
+
+func missingStoryIsRejected(t *testing.T) {
+	err := Run([]string{"run", "-out", t.TempDir()})
+	require.ErrorContains(t, err, "-story and -out are required")
+}
+
 func missingSubcommandIsRejected(t *testing.T) {
 	pagePath := writePage(t)
 	err := Run([]string{"-page", pagePath})
-	require.ErrorContains(t, err, "usage: storytime render")
+	require.ErrorContains(t, err, "storytime run -story")
+	require.ErrorContains(t, err, "storytime render -page")
 }
 
 func unexpectedArgumentIsRejected(t *testing.T) {

@@ -49,33 +49,34 @@ type pageFile struct {
 }
 
 type Story struct {
-	// Anchor is the story file's name without its extension, the id its card gets on the page.
-	Anchor string `yaml:"-"`
+	// Anchor is the id the story's card gets on the page. LoadPage sets it to the story file's name without its
+	// extension when the file has none, and storytime run writes the story file's name into each manifest.
+	Anchor string `yaml:"anchor,omitempty"`
 	Title  string `yaml:"title"`
 	Who    string `yaml:"who"`
 	Steps  []Step `yaml:"steps"`
-	Under  *Under `yaml:"under"`
+	Under  *Under `yaml:"under,omitempty"`
 }
 
 type Step struct {
 	// Shot is relative to the story file until LoadPage makes it absolute.
-	Shot string `yaml:"shot"`
+	Shot string `yaml:"shot,omitempty"`
 	// Browser is a shot of a web page, drawn inside a browser frame that shows URL. Relative like Shot.
-	Browser string `yaml:"browser"`
-	URL     string `yaml:"url"`
+	Browser string `yaml:"browser,omitempty"`
+	URL     string `yaml:"url,omitempty"`
 	// Log is the name of the log the lines come from, shown in the bar of the log card.
-	Log      string    `yaml:"log"`
-	Lines    []LogLine `yaml:"lines"`
-	Command  string    `yaml:"command"`
-	Output   string    `yaml:"output"`
-	Caption  string    `yaml:"caption"`
-	Audience Audience  `yaml:"audience"`
+	Log      string    `yaml:"log,omitempty"`
+	Lines    []LogLine `yaml:"lines,omitempty"`
+	Command  string    `yaml:"command,omitempty"`
+	Output   string    `yaml:"output,omitempty"`
+	Caption  string    `yaml:"caption,omitempty"`
+	Audience Audience  `yaml:"audience,omitempty"`
 }
 
 type LogLine struct {
-	Time string `yaml:"time"`
+	Time string `yaml:"time,omitempty"`
 	Text string `yaml:"text"`
-	Mark Mark   `yaml:"mark"`
+	Mark Mark   `yaml:"mark,omitempty"`
 }
 
 type Under struct {
@@ -128,7 +129,9 @@ func loadStory(storyPath string) (Story, error) {
 	if err != nil {
 		return Story{}, err
 	}
-	loaded.Anchor = strings.TrimSuffix(filepath.Base(storyPath), filepath.Ext(storyPath))
+	if loaded.Anchor == "" {
+		loaded.Anchor = AnchorOf(storyPath)
+	}
 	for index := range loaded.Steps {
 		step := &loaded.Steps[index]
 		if problem := stepProblem(*step); problem != "" {
@@ -147,6 +150,10 @@ func loadStory(storyPath string) (Story, error) {
 	return loaded, nil
 }
 
+func AnchorOf(storyPath string) string {
+	return strings.TrimSuffix(filepath.Base(storyPath), filepath.Ext(storyPath))
+}
+
 func imagePath(storyPath string, kind StepKind, relativePath string) (string, error) {
 	absolutePath := filepath.Join(filepath.Dir(storyPath), relativePath)
 	if _, err := os.Stat(absolutePath); err != nil {
@@ -155,7 +162,7 @@ func imagePath(storyPath string, kind StepKind, relativePath string) (string, er
 	return absolutePath, nil
 }
 
-func decodeYAMLFile[Decoded pageFile | Story](path string) (Decoded, error) {
+func decodeYAMLFile[Decoded pageFile | Story | RunStory | namedActions](path string) (Decoded, error) {
 	var decoded Decoded
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -179,8 +186,8 @@ func stepProblem(step Step) string {
 	if kindsSet != 1 {
 		return "set exactly one of shot, browser, log and command"
 	}
-	if step.Audience != "" && step.Audience != Engineer && step.Audience != Overview {
-		return fmt.Sprintf("audience %q is not %s or %s", step.Audience, Engineer, Overview)
+	if problem := audienceProblem(step.Audience); problem != "" {
+		return problem
 	}
 	if step.Kind() == BrowserStep && step.URL == "" {
 		return fmt.Sprintf("browser %q has no url", step.Browser)
@@ -193,12 +200,24 @@ func stepProblem(step Step) string {
 			return fmt.Sprintf("log line %q has mark %q, a mark is %s or %s", line.Text, line.Mark, MarkOK, MarkFailed)
 		}
 	}
-	captionRequired := step.Kind() != CommandStep
-	if captionRequired && strings.TrimSpace(step.Caption) == "" {
-		return fmt.Sprintf("%s %q has no caption", step.Kind(), step.Shot+step.Browser+step.Log)
+	return captionProblem(step.Kind(), step.Shot+step.Browser+step.Log, step.Caption)
+}
+
+func audienceProblem(audience Audience) string {
+	if audience != "" && audience != Engineer && audience != Overview {
+		return fmt.Sprintf("audience %q is not %s or %s", audience, Engineer, Overview)
 	}
-	if sentences := captionSentences(step.Caption); sentences > 2 {
-		return fmt.Sprintf("caption has %d sentences, a caption is one or two: %q", sentences, step.Caption)
+	return ""
+}
+
+// captionProblem names subject, what the step shows, in the message for a missing caption.
+func captionProblem(kind StepKind, subject string, caption string) string {
+	captionRequired := kind != CommandStep
+	if captionRequired && strings.TrimSpace(caption) == "" {
+		return fmt.Sprintf("%s %q has no caption", kind, subject)
+	}
+	if sentences := captionSentences(caption); sentences > 2 {
+		return fmt.Sprintf("caption has %d sentences, a caption is one or two: %q", sentences, caption)
 	}
 	return ""
 }

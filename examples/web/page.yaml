@@ -1,0 +1,5 @@
+title: Library card
+summary: A person signs up for a library card on a web page, and the page says where to pick it up.
+tested: Windows 11, Microsoft Edge through the Playwright driver
+stories:
+  - out/manifest.yaml
