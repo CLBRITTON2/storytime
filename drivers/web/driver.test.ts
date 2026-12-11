@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { inflateSync } from "node:zlib";
 import type { Interface } from "node:readline";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -16,6 +18,7 @@ interface DriverReply {
   files: string[];
   text: string;
   url: string;
+  video: { file: string; start: number } | null;
 }
 
 const formPage = `<!doctype html>
@@ -28,6 +31,11 @@ const formPage = `<!doctype html>
 </ul>
 <button data-testid="submit" onclick="done.textContent = person.value + ' at ' + branch.value + ' in ' + chosenColor">Sign up</button>
 <p id="done"></p>
+<a href="data:text/plain,a token" download="token.jwt">Download token</a>
+<svg id="logo" width="10" height="10"></svg>
+<div class="menu-item" onclick="done.textContent = 'menu opened'"><span>Identities</span></div>
+<label for="tag">Tag</label><input id="tag" onkeyup="if (event.key === 'Enter') { done.textContent = 'tag ' + tag.value }">
+<label for="greeting">Greeting</label><input id="greeting" value="old" onkeyup="done.textContent = 'keyed ' + greeting.value">
 <script>let chosenColor = '';</script>
 `;
 
@@ -102,6 +110,32 @@ test("filled form shows in the shot's text, with the page's URL", async () => {
   assert.ok(existsSync(shotPath));
 });
 
+test("driver with no --video names no recording", async () => {
+  const open = await send("open", { url: pageURL });
+
+  assert.equal(open.video, null);
+});
+
+test("driver with --video names the recording of each page from when it opened", async () => {
+  const videoDir = mkdtempSync(join(workDir, "videos-"));
+  const recordingDriver = startDriver(["--video", videoDir]);
+  const beforeOpen = Date.now();
+
+  const open = await sendTo(recordingDriver, 1, "open", { url: pageURL });
+  const click = await sendTo(recordingDriver, 2, "click", { window: "Sign up", id: "submit", name: "" });
+  const afterClick = Date.now();
+  assert.equal(await stopDriver(recordingDriver), 0);
+
+  assert.equal(open.error, "");
+  assert.ok(open.video !== null);
+  assert.deepEqual(click.video, open.video);
+  assert.ok(open.video.file.startsWith(videoDir), open.video.file);
+  assert.ok(open.video.start >= beforeOpen, `${open.video.start}`);
+  assert.ok(open.video.start <= afterClick, `${open.video.start}`);
+  const recorded = readFileSync(open.video.file);
+  assert.ok(recorded.length > 0);
+});
+
 test("shot with a crop fails", async () => {
   const shot = await send("shot", { window: "Sign up", crop: { x: 0, y: 0, width: 10, height: 10 }, path: "unused.png" });
 
@@ -124,6 +158,347 @@ test("relative url opens from the driver's working folder", async () => {
 
   assert.equal(open.error, "");
   assert.equal(shot.url, pathToFileURL(join(workDir, "relative.html")).href);
+});
+
+test("type replaces the text with real keys", async () => {
+  await send("type", { window: "Sign up", id: "", name: "Greeting", text: "hi" });
+  const shot = await send("shot", { window: "Sign up", crop: null, path: join(workDir, "typed.png") });
+
+  assert.match(shot.text, /keyed hi\b/);
+});
+
+test("window_text is the page's text, with no shot", async () => {
+  await send("type", { window: "Sign up", id: "", name: "Greeting", text: "hello" });
+  const windowText = await send("window_text", { window: "Sign up" });
+
+  assert.equal(windowText.error, "");
+  assert.match(windowText.text, /keyed hello\b/);
+  assert.deepEqual(windowText.files, []);
+});
+
+test("type presses Enter for a newline", async () => {
+  await send("type", { window: "Sign up", id: "", name: "Tag", text: "laptops\n" });
+  const shot = await send("shot", { window: "Sign up", crop: null, path: join(workDir, "tag.png") });
+
+  assert.match(shot.text, /tag laptops/);
+});
+
+interface ShotSize {
+  width: number;
+  height: number;
+}
+
+function pngSize(path: string): ShotSize {
+  const png = readFileSync(path);
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
+test("shot of a page that fills the window is 1280 by 800 pixels", async () => {
+  writeFileSync(
+    join(workDir, "full-window.html"),
+    `<!doctype html><title>Full window - Fixture</title>
+<body style="margin: 0"><div style="height: 100vh; background: #dde"></div></body>`,
+  );
+  const shotPath = join(workDir, "full-window.png");
+
+  await send("open", { url: "full-window.html" });
+  await send("shot", { window: "Full window", crop: null, path: shotPath });
+
+  assert.deepEqual(pngSize(shotPath), { width: 1280, height: 800 });
+});
+
+test("shot of a small card on a body of the window's height ends 48 pixels below the card", async () => {
+  writeFileSync(
+    join(workDir, "small-card.html"),
+    `<!doctype html><title>Small card - Fixture</title>
+<body style="margin: 0; min-height: 100vh; background: #eee">
+<div style="margin: 40px auto 0; width: 400px; height: 200px; background: #fff"><p>card</p></div>
+</body>`,
+  );
+  const shotPath = join(workDir, "small-card.png");
+
+  await send("open", { url: "small-card.html" });
+  await send("shot", { window: "Small card", crop: null, path: shotPath });
+
+  assert.deepEqual(pngSize(shotPath), { width: 1280, height: 288 });
+});
+
+test("shot of a page whose lowest drawing is an svg with no border or background ends 48 pixels below it", async () => {
+  writeFileSync(
+    join(workDir, "svg-last.html"),
+    `<!doctype html><title>Svg last - Fixture</title>
+<body style="margin: 0; min-height: 100vh"><p style="margin: 0; height: 20px">plain text</p>
+<svg style="display: block; margin-top: 200px" width="40" height="40"></svg></body>`,
+  );
+  const shotPath = join(workDir, "svg-last.png");
+
+  await send("open", { url: "svg-last.html" });
+  await send("shot", { window: "Svg last", crop: null, path: shotPath });
+
+  assert.deepEqual(pngSize(shotPath), { width: 1280, height: 308 });
+});
+
+test("shot of a page whose lowest drawing is plain text ends 48 pixels below the text's line", async () => {
+  writeFileSync(
+    join(workDir, "text-last.html"),
+    `<!doctype html><title>Text last - Fixture</title>
+<body style="margin: 0; min-height: 100vh"><p style="margin: 200px 0 0; font: 16px sans-serif">last line</p></body>`,
+  );
+  const shotPath = join(workDir, "text-last.png");
+
+  await send("open", { url: "text-last.html" });
+  await send("shot", { window: "Text last", crop: null, path: shotPath });
+
+  // The line starts at 200 px and its glyphs' box depends on the font, but stays under 24 px tall.
+  const height = pngSize(shotPath).height;
+  assert.ok(height > 200 + 48 && height <= 224 + 48, `shot height ${height}`);
+});
+
+test("shot of a page that scrolls inside an element holds that element's whole content", async () => {
+  writeFileSync(
+    join(workDir, "inner-scroll.html"),
+    `<!doctype html><title>Inner scroll - Fixture</title>
+<body style="margin: 0; height: 100vh; overflow: hidden">
+<div style="height: 100px"></div>
+<div style="height: calc(100vh - 100px); overflow-y: auto"><div style="height: 1700px; background: #dde"></div></div>
+</body>`,
+  );
+  const shotPath = join(workDir, "inner-scroll.png");
+
+  await send("open", { url: "inner-scroll.html" });
+  await send("shot", { window: "Inner scroll", crop: null, path: shotPath });
+
+  assert.deepEqual(pngSize(shotPath), { width: 1280, height: 1800 });
+});
+
+function paethPrediction(left: number, up: number, upLeft: number): number {
+  const estimate = left + up - upLeft;
+  const fromLeft = Math.abs(estimate - left);
+  const fromUp = Math.abs(estimate - up);
+  const fromUpLeft = Math.abs(estimate - upLeft);
+  if (fromLeft <= fromUp && fromLeft <= fromUpLeft) {
+    return left;
+  }
+  if (fromUp <= fromUpLeft) {
+    return up;
+  }
+  return upLeft;
+}
+
+// pixelColour reads the "r,g,b" of a pixel in an 8-bit RGB or RGBA PNG with no interlacing, as Playwright writes it.
+function pixelColour(path: string, x: number, y: number): string {
+  const png = readFileSync(path);
+  const width = png.readUInt32BE(16);
+  const channels = png[25] === 6 ? 4 : 3;
+  const compressed: Buffer[] = [];
+  for (let offset = 8; offset < png.length; ) {
+    const length = png.readUInt32BE(offset);
+    if (png.toString("ascii", offset + 4, offset + 8) === "IDAT") {
+      compressed.push(png.subarray(offset + 8, offset + 8 + length));
+    }
+    offset += length + 12;
+  }
+  const filtered = inflateSync(Buffer.concat(compressed));
+  const stride = width * channels;
+  let previous = Buffer.alloc(stride);
+  let row = previous;
+  for (let rowIndex = 0; rowIndex <= y; rowIndex++) {
+    const start = rowIndex * (stride + 1);
+    const filter = filtered[start];
+    row = Buffer.from(filtered.subarray(start + 1, start + 1 + stride));
+    for (let index = 0; index < stride; index++) {
+      const left = index >= channels ? row[index - channels] : 0;
+      const up = previous[index];
+      const upLeft = index >= channels ? previous[index - channels] : 0;
+      const predictions = [0, left, up, (left + up) >> 1, paethPrediction(left, up, upLeft)];
+      row[index] = (row[index] + predictions[filter]) & 0xff;
+    }
+    previous = row;
+  }
+  return Array.from(row.subarray(x * channels, x * channels + 3)).join(",");
+}
+
+test("shot with a mark draws one rounded box around each group of touching marked elements", async () => {
+  writeFileSync(
+    join(workDir, "marked.html"),
+    `<!doctype html><title>Marked - Fixture</title>
+<body style="margin: 0; background: #fff">
+<table style="position: absolute; left: 100px; top: 100px; border-collapse: collapse">
+<tr><td style="width: 200px; height: 30px; padding: 0">hello-dial-policy</td><td style="width: 200px; padding: 0">Dial</td></tr>
+<tr><td style="height: 30px; padding: 0">hello-bind-policy</td><td style="padding: 0">Bind</td></tr>
+<tr><td style="height: 30px; padding: 0">other-policy</td><td style="padding: 0">Dial</td></tr>
+</table>
+<button style="position: absolute; left: 100px; top: 300px; width: 100px; height: 30px; margin: 0; padding: 0; border: 0">Save</button>
+<button style="position: absolute; left: 700px; top: 0; width: 100px; height: 30px; margin: 0; padding: 0; border: 0">Top</button>
+</body>`,
+  );
+  const markedPath = join(workDir, "marked.png");
+  const unmarkedPath = join(workDir, "unmarked.png");
+
+  await send("open", { url: "marked.html" });
+  const shot = await send("shot", {
+    window: "Marked",
+    crop: null,
+    mark: ["hello-dial-policy", "hello-bind-policy", "Save", "Top"],
+    path: markedPath,
+  });
+  await send("shot", { window: "Marked", crop: null, mark: null, path: unmarkedPath });
+
+  // The rows' union is x 100 to 500, y 100 to 160, so the 3 px stroke runs from 9 to 6 px outside it.
+  const pink = "244,4,77";
+  const white = "255,255,255";
+  assert.equal(shot.error, "");
+  assert.equal(pixelColour(markedPath, 92, 130), pink, "stroke left of the rows");
+  assert.equal(pixelColour(markedPath, 300, 92), pink, "stroke above the first marked row");
+  assert.equal(pixelColour(markedPath, 300, 167), pink, "stroke below the second marked row");
+  assert.equal(pixelColour(markedPath, 507, 130), pink, "stroke right of the rows");
+  assert.equal(pixelColour(markedPath, 300, 122), white, "no stroke above the second row");
+  assert.equal(pixelColour(markedPath, 300, 137), white, "no stroke below the first row");
+  assert.equal(pixelColour(markedPath, 450, 115), white, "no tint in a marked row");
+  assert.equal(pixelColour(markedPath, 91, 91), white, "rounded corner");
+  assert.equal(pixelColour(markedPath, 92, 315), pink, "stroke left of the button");
+  assert.equal(pixelColour(markedPath, 750, 1), pink, "stroke of a box cut at the top of the shot");
+  assert.equal(pixelColour(unmarkedPath, 92, 130), white, "the next shot's rows");
+});
+
+test("shot with height window of a page taller than the window is 1280 by 800 pixels", async () => {
+  writeFileSync(
+    join(workDir, "tall.html"),
+    `<!doctype html><title>Tall - Fixture</title>
+<body style="margin: 0"><div style="height: 2000px; background: #dde"></div></body>`,
+  );
+  const grownPath = join(workDir, "tall-grown.png");
+  const windowPath = join(workDir, "tall-window.png");
+
+  await send("open", { url: "tall.html" });
+  await send("shot", { window: "Tall", crop: null, mark: null, path: grownPath });
+  const shot = await send("shot", { window: "Tall", crop: null, mark: null, height: "window", path: windowPath });
+
+  assert.equal(shot.error, "");
+  assert.deepEqual(pngSize(grownPath), { width: 1280, height: 2000 });
+  assert.deepEqual(pngSize(windowPath), { width: 1280, height: 800 });
+});
+
+test("shot of a page whose document hides its overflow is 1280 by 800 pixels", async () => {
+  writeFileSync(
+    join(workDir, "hidden-overflow.html"),
+    `<!doctype html><title>Hidden overflow - Fixture</title>
+<body style="margin: 0; overflow: hidden"><div style="margin-top: 75px; height: 100vh; background: #dde"></div></body>`,
+  );
+  const shotPath = join(workDir, "hidden-overflow.png");
+
+  await send("open", { url: "hidden-overflow.html" });
+  await send("shot", { window: "Hidden overflow", crop: null, path: shotPath });
+
+  assert.deepEqual(pngSize(shotPath), { width: 1280, height: 800 });
+});
+
+test("shot of a page taller than 3000 pixels grows the 800 pixel window to 3000 for the shot only", async () => {
+  writeFileSync(
+    join(workDir, "tall.html"),
+    `<!doctype html><title>Tall - Fixture</title>
+<button id="height">none</button><div style="height: 5000px; background: #dde"></div>
+<script>onresize = () => { height.textContent = "height " + innerHeight; };</script>`,
+  );
+  const shotPath = join(workDir, "tall.png");
+
+  await send("open", { url: "tall.html" });
+  await send("shot", { window: "Tall", crop: null, path: shotPath });
+  const controls = await send("controls", { window: "Tall", name: "", kind: "button" });
+
+  assert.deepEqual(pngSize(shotPath), { width: 1280, height: 3000 });
+  assert.equal(controls.text, 'button id="height" name="height 800"');
+});
+
+test("shot text is the page before the shot, never a later page than the image", async () => {
+  writeFileSync(
+    join(workDir, "changes-on-shot.html"),
+    `<!doctype html><title>Changes on shot - Fixture</title>
+<p id="state">before</p><div style="height: 2000px"></div>
+<script>onresize = () => { state.textContent = "after"; };</script>`,
+  );
+
+  await send("open", { url: "changes-on-shot.html" });
+  const shot = await send("shot", { window: "Changes on shot", crop: null, path: join(workDir, "changes.png") });
+
+  assert.match(shot.text, /^before$/m);
+});
+
+test("click by name with no role or label clicks the element showing that exact text", async () => {
+  const click = await send("click", { window: "Sign up", id: "", name: "Identities" });
+  const shot = await send("shot", { window: "Sign up", crop: null, path: join(workDir, "menu.png") });
+
+  assert.equal(click.error, "");
+  assert.match(shot.text, /menu opened/);
+});
+
+test("type by name finds a code editor by its aria-placeholder, not the hidden textarea with that placeholder", async () => {
+  writeFileSync(
+    join(workDir, "editor.html"),
+    `<!doctype html><title>Editor - Fixture</title>
+<textarea placeholder="Enter file content here" hidden></textarea>
+<div contenteditable="true" role="textbox" aria-placeholder="Enter file content here"
+  oninput="echo.textContent = 'saved ' + this.textContent"></div>
+<p id="echo"></p>`,
+  );
+
+  await send("open", { url: "editor.html" });
+  const typed = await send("type", { window: "Editor", id: "", name: "Enter file content here", text: "timeout 20" });
+  const shot = await send("shot", { window: "Editor", crop: null, path: join(workDir, "editor.png") });
+  const controls = await send("controls", { window: "Editor", name: "", kind: "textbox" });
+
+  assert.equal(typed.error, "");
+  assert.match(shot.text, /saved timeout 20/);
+  assert.equal(controls.text, 'textbox id="" name="Enter file content here"');
+});
+
+test("action on a title two pages share goes to the newest page", async () => {
+  writeFileSync(join(workDir, "twin-1.html"), "<!doctype html><title>Twin - Fixture</title><p>first</p>");
+  writeFileSync(join(workDir, "twin-2.html"), "<!doctype html><title>Twin - Fixture</title><p>second</p>");
+
+  await send("open", { url: "twin-1.html" });
+  await send("open", { url: "twin-2.html" });
+  const shot = await send("shot", { window: "Twin", crop: null, path: join(workDir, "twin.png") });
+
+  assert.equal(shot.error, "");
+  assert.equal(shot.text, "second");
+});
+
+test("download saves the file to the path relative to the working folder", async () => {
+  const download = await send("download", { window: "Sign up", id: "", name: "Download token", path: "saved/token.jwt" });
+
+  const saved = join(workDir, "saved", "token.jwt");
+  assert.equal(download.error, "");
+  assert.deepEqual(download.files, [saved]);
+  assert.equal(readFileSync(saved, "utf8"), "a token");
+});
+
+test("download of a control the page lacks fails without stopping the driver", async () => {
+  const run = await runDriver([], [
+    { action: "open", args: { url: pageURL } },
+    { action: "download", args: { window: "Sign up", id: "", name: "No such link", path: "missing.jwt" } },
+    { action: "controls", args: { window: "Sign up", name: "Download token", kind: "" } },
+  ]);
+
+  const [, download, controls] = run.replies;
+  assert.equal(download.ok, false);
+  assert.ok(download.error.includes("No such link"), download.error);
+  assert.equal(controls.error, "");
+  assert.equal(run.exitCode, 0);
+});
+
+test("controls lists the page's controls of the kind, with their ids and names", async () => {
+  const controls = await send("controls", { window: "Sign up", name: "", kind: "combobox" });
+
+  assert.equal(controls.error, "");
+  assert.equal(controls.text, 'combobox id="branch" name="Branch"\ncombobox id="" name="Card color"');
+});
+
+test("controls with no filter fails", async () => {
+  const controls = await send("controls", { window: "Sign up", name: "", kind: "" });
+
+  assert.equal(controls.ok, false);
+  assert.equal(controls.error, 'listing the controls of page "Sign up" needs a name or a kind to filter by');
 });
 
 interface DriverRun {
@@ -162,6 +537,27 @@ test("firefox takes the shot", async () => {
   assert.equal(run.replies[1].error, "");
   assert.equal(run.replies[1].url, pageURL);
   assert.equal(run.exitCode, 0);
+});
+
+test("Edge sends no failed logon of the account", async (context) => {
+  const started = new Date().toISOString();
+  const edgeDriver = startDriver([]);
+
+  const opened = await sendTo(edgeDriver, 1, "open", { url: pageURL });
+  // The browser tests the password about half a second after it starts.
+  await sleep(3000);
+  assert.equal(await stopDriver(edgeDriver), 0);
+
+  assert.equal(opened.error, "");
+  const query = `*[System[EventID=4625 and TimeCreated[@SystemTime>='${started}']] and ` +
+    `EventData[Data[@Name='TargetUserName']='${userInfo().username}']]`;
+  const events = spawnSync("wevtutil", ["qe", "Security", `/q:${query}`, "/f:xml"], { encoding: "utf8" });
+  if (events.stderr.includes("Access is denied")) {
+    context.skip("reading the Security log needs an elevated shell");
+    return;
+  }
+  assert.equal(events.status, 0, events.stderr);
+  assert.equal(events.stdout.trim(), "");
 });
 
 test("browser that does not exist fails the run with its path", async () => {
