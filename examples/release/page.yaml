@@ -1,0 +1,7 @@
+title: A one-line change takes checkout down
+summary: Maya shortens a timeout in a pull request, and Alex merges it. After the deploy every checkout fails. The
+  Grafana dashboard shows the failures climb and the alert fires, so Alex sets the timeout back and the failures stop.
+tested: Windows 11, Gitea 28.4.0, Prometheus 3.17.0 and Grafana 13.4.0 on this PC.
+stories:
+  - out/pull-request/manifest.yaml
+  - out/on-call/manifest.yaml

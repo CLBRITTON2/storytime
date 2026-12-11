@@ -1,6 +1,6 @@
-examples/notepad/out/
-examples/web/out/
-examples/mixed/out/
+examples/*/out/
+examples/release/.lab/
 drivers/web/node_modules/
 drivers/windows/**/bin/
 drivers/windows/**/obj/
+/storytime.exe

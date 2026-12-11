@@ -1,0 +1,22 @@
+gitea-sign-in:
+  - open: {url: 'http://127.0.0.1:8641/user/login?redirect_to=${page}'}
+  - type: {window: Gitea, id: password, from: 'Get-Content .lab/run/${user}.password'}
+  - type: {window: Gitea, id: user_name, text: "${user}\n"}
+reload-config:
+  - command: (Invoke-WebRequest -Method Post http://127.0.0.1:8644/reload).Content
+dashboard-shot:
+  - open: {url: 'http://127.0.0.1:8643/d/checkout'}
+  - shot: {window: Checkout - Dashboards, mark: [Failed checkouts per second]}
+alert-rule-shot:
+  - command: |-
+      $password = ConvertTo-SecureString (Get-Content .lab/run/alex.password) -AsPlainText -Force
+      $alex = [pscredential]::new('alex', $password)
+      $deadline = (Get-Date).AddMinutes(1)
+      while (((Invoke-RestMethod http://127.0.0.1:8643/api/prometheus/grafana/api/v1/rules -Authentication Basic `
+              -Credential $alex -AllowUnencryptedAuthentication).data.groups.rules |
+              Where-Object name -eq 'Checkouts fail').state -ne '${state}') {
+          if ((Get-Date) -gt $deadline) { throw "the alert rule Checkouts fail is not ${state} after 1 minute" }
+          Start-Sleep 2
+      }
+  - open: {url: 'http://127.0.0.1:8643/alerting/grafana/checkout-failures/view'}
+  - shot: {window: Checkouts fail}

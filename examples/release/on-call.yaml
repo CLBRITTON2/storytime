@@ -1,0 +1,81 @@
+title: Alex sees checkouts fail and rolls the change back
+who: Alex, on call for the checkout service, watches its Grafana dashboard after the deploy.
+shell: [pwsh, -NoProfile, -NonInteractive, -Command]
+drivers:
+  alex: [node, ../../drivers/web/driver.ts]
+actions: actions.yaml
+setup:
+  - if (-not (Test-Path .lab/run/service.pid)) { throw 'The lab is not running. Run pull-request.yaml first, which starts it.' }
+teardown:
+  - ./teardown.ps1
+steps:
+  - do:
+      - use: {name: reload-config}
+    expect: '"timeout_ms":20'
+    caption: The deploy tells the checkout service to reload `config.json` from `main`. It now waits 20 ms.
+    audience: engineer
+  - driver: alex
+    do:
+      - open: {url: 'http://127.0.0.1:8643/login'}
+      - type: {window: Grafana, name: Password, from: Get-Content .lab/run/alex.password}
+      - type: {window: Grafana, name: Email or username, text: "alex\n"}
+      - command: |-
+          $deadline = (Get-Date).AddMinutes(2)
+          $query = 'http://127.0.0.1:8642/api/v1/query?query=rate(checkout_failures_total[30s])'
+          while ([double](Invoke-RestMethod $query).data.result[0].value[1] -lt 0.45) {
+              if ((Get-Date) -gt $deadline) { throw 'the failure rate did not reach 0.45 per second in 2 minutes' }
+              Start-Sleep 2
+          }
+      - use: {name: dashboard-shot}
+    expect: timed out
+    caption: Alex opens the Checkout dashboard in Grafana. Failed checkouts climb from zero right after the deploy.
+  - driver: alex
+    do:
+      - use: {name: alert-rule-shot, with: {state: firing}}
+    expect: Firing
+    caption: The alert rule "Checkouts fail" fires.
+  - do:
+      - log:
+          file: .lab/run/service.log
+          name: checkout service
+          match: '^(?P<time>\S+) (?P<text>.*)$'
+          ok: ' 200 '
+          failed: ' 504 '
+    expect: did not answer within timeout_ms 20
+    caption: The service's log shows why. Each checkout gives up after 20 ms, before the payment provider answers.
+    audience: engineer
+  - driver: alex
+    do:
+      - use: {name: gitea-sign-in, with: {user: alex, page: '%2Falex%2Fcheckout%2F_edit%2Fmain%2Fconfig.json'}}
+      - type: {window: checkout - Gitea, name: Enter file content here, text: "{\n\"timeout_ms\": 2000"}
+      - type: {window: checkout - Gitea, name: Update config.json, text: Wait 2 s for the payment provider again}
+      - click: {window: checkout - Gitea, id: commit-button}
+      - shot: {window: config.json}
+    expect: '"timeout_ms": 2000'
+    caption: Alex sets the timeout back to 2000 ms in Gitea's editor and commits it to `main`.
+  - do:
+      - use: {name: reload-config}
+    expect: '"timeout_ms":2000'
+    caption: The deploy tells the service to reload `config.json`. It waits 2000 ms again.
+    audience: engineer
+  - driver: alex
+    do:
+      - command: |-
+          $deadline = (Get-Date).AddMinutes(2)
+          $query = 'http://127.0.0.1:8642/api/v1/query?query=max_over_time(rate(checkout_failures_total[30s])[20s:5s])'
+          while ([double](Invoke-RestMethod $query).data.result[0].value[1] -gt 0) {
+              if ((Get-Date) -gt $deadline) { throw 'the failure rate did not stay at 0 for 20 seconds within 2 minutes' }
+              Start-Sleep 2
+          }
+      - use: {name: dashboard-shot}
+    expect: timed out
+    caption: Failed checkouts drop back to zero.
+  - driver: alex
+    do:
+      - use: {name: alert-rule-shot, with: {state: inactive}}
+    expect: Normal
+    caption: The alert is normal again.
+under:
+  text: >-
+    Grafana checks the alert rule "Checkouts fail" every 10 seconds. It fires when Prometheus's
+    `rate(checkout_failures_total[30s])`, the failed checkouts per second over the last 30 seconds, is above 0.

@@ -1,5 +1,0 @@
-title: Web and Notepad in one story
-summary: One story drives a web page and a Windows app, each step through its own driver.
-tested: Windows 11, Microsoft Edge through the Playwright driver, Notepad through the Windows driver
-stories:
-  - out/manifest.yaml

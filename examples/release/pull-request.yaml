@@ -1,0 +1,61 @@
+title: Maya shortens the payment timeout
+who: Maya, an engineer on the checkout team, changes one line of the service's config. Alex reviews and merges it.
+shell: [pwsh, -NoProfile, -NonInteractive, -Command]
+drivers:
+  alex: [node, ../../drivers/web/driver.ts]
+  maya: [node, ../../drivers/web/driver.ts]
+actions: actions.yaml
+setup:
+  - ./setup.ps1
+steps:
+  - driver: alex
+    do:
+      - use: {name: gitea-sign-in, with: {user: alex, page: '%2Falex%2Fcheckout%2Fsrc%2Fbranch%2Fmain%2Fconfig.json'}}
+      - shot: {window: config.json}
+    expect: '"timeout_ms": 2000'
+    caption: Alex signs in to Gitea and opens `config.json` in the `checkout` repo. The service waits 2000 ms for the payment provider.
+  - driver: maya
+    do:
+      - use: {name: gitea-sign-in, with: {user: maya, page: '%2Falex%2Fcheckout%2F_edit%2Fmain%2Fconfig.json'}}
+      - type: {window: checkout - Gitea, name: Enter file content here, text: "{\n\"timeout_ms\": 20"}
+      - shot: {window: checkout - Gitea, height: window}
+    expect: '"timeout_ms": 20'
+    caption: Maya opens `config.json` in Gitea's editor and changes the timeout to 20 ms.
+  - driver: maya
+    do:
+      - type: {window: checkout - Gitea, name: Update config.json, text: Wait 20 ms for the payment provider}
+      - click: {window: checkout - Gitea, name: Create a new branch for this commit and start a pull request.}
+      - click: {window: checkout - Gitea, id: commit-button}
+      - click: {window: Gitea, name: New Pull Request}
+      - click: {window: Gitea, name: Create Pull Request}
+      - shot: {window: Wait 20 ms}
+    expect: wants to merge
+    caption: She commits it to a new branch and opens a pull request.
+  - driver: alex
+    do:
+      - open: {url: 'http://127.0.0.1:8641/alex/checkout/pulls/1/files'}
+      - shot: {window: Wait 20 ms, mark: ['"timeout_ms": 20']}
+    expect: '"timeout_ms": 20'
+    caption: Alex reviews the pull request. One line changes, and it looks harmless.
+  - driver: alex
+    do:
+      - open: {url: 'http://127.0.0.1:8641/alex/checkout/pulls/1'}
+      - click: {window: Wait 20 ms, name: Create merge commit}
+      - click: {window: Wait 20 ms, name: Create merge commit}
+      - command: |-
+          $password = ConvertTo-SecureString (Get-Content .lab/run/alex.password) -AsPlainText -Force
+          $alex = [pscredential]::new('alex', $password)
+          $deadline = (Get-Date).AddSeconds(30)
+          while (-not (Invoke-RestMethod http://127.0.0.1:8641/api/v1/repos/alex/checkout/pulls/1 -Authentication Basic `
+                  -Credential $alex -AllowUnencryptedAuthentication).merged) {
+              if ((Get-Date) -gt $deadline) { throw 'pull request 1 was not merged in 30 seconds' }
+              Start-Sleep 1
+          }
+      - open: {url: 'http://127.0.0.1:8641/alex/checkout/pulls/1'}
+      - shot: {window: Wait 20 ms}
+    expect: Merged
+    caption: He merges it into `main`.
+under:
+  text: >-
+    The checkout service reads `config.json` from the repo's `main` branch through Gitea's raw file URL when it starts
+    and each time it is asked to reload. So the merge changes nothing until the next deploy.

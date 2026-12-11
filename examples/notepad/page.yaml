@@ -1,5 +1,0 @@
-title: Notepad
-summary: A person types a note in Notepad and saves it, and the file holds what they typed.
-tested: Windows 11, Notepad 11.2609
-stories:
-  - out/manifest.yaml
