@@ -24,11 +24,9 @@ internal static class TitledWindows
     {
         List<IntPtr> visible = [];
         List<IntPtr> hidden = [];
-        bool enumerated = NativeMethods.EnumWindows((hwnd, _) =>
+        foreach (IntPtr hwnd in TopLevelWindows())
         {
-            StringBuilder title = new(512);
-            NativeMethods.GetWindowText(hwnd, title, title.Capacity);
-            if (title.ToString().Contains(titlePart, StringComparison.Ordinal))
+            if (TitleOf(hwnd).Contains(titlePart, StringComparison.Ordinal))
             {
                 if (NativeMethods.IsWindowVisible(hwnd))
                 {
@@ -39,14 +37,26 @@ internal static class TitledWindows
                     hidden.Add(hwnd);
                 }
             }
-            return true;
-        }, IntPtr.Zero);
-        if (!enumerated)
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"EnumWindows failed while finding a window whose title contains '{titlePart}'");
         }
         visible.AddRange(hidden);
         return visible;
+    }
+
+    public static List<IntPtr> TopLevelWindows()
+    {
+        List<IntPtr> windows = [];
+        if (!NativeMethods.EnumWindows((hwnd, _) => { windows.Add(hwnd); return true; }, IntPtr.Zero))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "EnumWindows failed while listing the top-level windows");
+        }
+        return windows;
+    }
+
+    public static string TitleOf(IntPtr hwnd)
+    {
+        StringBuilder title = new(512);
+        NativeMethods.GetWindowText(hwnd, title, title.Capacity);
+        return title.ToString();
     }
 
     /// <summary>

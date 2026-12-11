@@ -1,20 +1,28 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading;
+using FlaUI.Core.Input;
 
 namespace Storytime.WindowsDriver;
 
 internal static class WindowShots
 {
+    private static readonly TimeSpan _restPeriod = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan _restTimeout = TimeSpan.FromSeconds(5);
+
     public static string SaveWindowShot(WindowShot shot, ControlActions actions)
     {
         IntPtr hwnd = TitledWindows.ShowTitled(shot.Window);
+        // A control under the cursor shows its hover look.
+        Mouse.Position = Point.Empty;
         // The text is read before the capture, so the shot is never older than the text expect checks: an app can
         // still be handling the step's click when the shot is asked for (ZDEW's editor joins the tree first, then
         // fades in).
         string text = actions.WindowText(hwnd);
-        using Bitmap captured = WindowCapture.CaptureWindow(hwnd);
+        using Bitmap captured = CaptureWindowAtRest(hwnd);
         Rectangle area = new(0, 0, captured.Width, captured.Height);
         if ((NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlExStyle) & NativeMethods.WsExLayered) != 0)
         {
@@ -36,16 +44,61 @@ internal static class WindowShots
     }
 
     /// <summary>
+    /// Settings' page transitions send no capture frame for over 500 ms halfway through, so one still capture does
+    /// not prove the window is at rest. The rest timeout ends the wait for a window that never rests, like a spinner.
+    /// </summary>
+    private static Bitmap CaptureWindowAtRest(IntPtr hwnd)
+    {
+        Bitmap latest = WindowCapture.CaptureWindow(hwnd);
+        Stopwatch resting = Stopwatch.StartNew();
+        while (resting.Elapsed < _restTimeout)
+        {
+            Thread.Sleep(_restPeriod);
+            Bitmap next = WindowCapture.CaptureWindow(hwnd);
+            bool same = SamePixels(latest, next);
+            latest.Dispose();
+            latest = next;
+            if (same)
+            {
+                break;
+            }
+        }
+        return latest;
+    }
+
+    internal static bool SamePixels(Bitmap first, Bitmap second)
+    {
+        if (first.Size != second.Size)
+        {
+            return false;
+        }
+        return PixelBytes(first).AsSpan().SequenceEqual(PixelBytes(second));
+    }
+
+    private static byte[] PixelBytes(Bitmap bitmap)
+    {
+        Rectangle whole = new(0, 0, bitmap.Width, bitmap.Height);
+        BitmapData bits = bitmap.LockBits(whole, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            byte[] pixels = new byte[bits.Stride * bitmap.Height];
+            Marshal.Copy(bits.Scan0, pixels, 0, pixels.Length);
+            return pixels;
+        }
+        finally
+        {
+            bitmap.UnlockBits(bits);
+        }
+    }
+
+    /// <summary>
     /// A layered window such as Ziti Desktop Edge's is as large as its screen's work area and draws its panel in one
     /// corner. The panel is where the pixels hide what is behind them.
     /// </summary>
     internal static Rectangle OpaqueArea(Bitmap captured, string window)
     {
-        Rectangle whole = new(0, 0, captured.Width, captured.Height);
-        BitmapData bits = captured.LockBits(whole, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        byte[] pixels = new byte[bits.Stride * captured.Height];
-        Marshal.Copy(bits.Scan0, pixels, 0, pixels.Length);
-        captured.UnlockBits(bits);
+        byte[] pixels = PixelBytes(captured);
+        int stride = captured.Width * 4;
         int left = captured.Width;
         int top = captured.Height;
         int right = -1;
@@ -54,7 +107,7 @@ internal static class WindowShots
         {
             for (int x = 0; x < captured.Width; x++)
             {
-                if (pixels[y * bits.Stride + x * 4 + 3] == 255)
+                if (pixels[y * stride + x * 4 + 3] == 255)
                 {
                     left = Math.Min(left, x);
                     top = Math.Min(top, y);

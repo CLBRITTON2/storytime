@@ -8,32 +8,34 @@ namespace Storytime.WindowsDriver;
 
 /// <summary>
 /// Reads one JSON request per line and writes one reply per line, until its input closes. storytime starts it on
-/// stdin and stdout; the copy started in another user's session serves the same requests on a named pipe.
+/// stdin and stdout; the copy started in another session serves the same requests on a named pipe. The one started in
+/// a session that is not on the screen (over ssh, or in session 0) hands every action to a copy in the screen's session,
+/// since UI Automation finds no controls outside it.
 /// </summary>
 internal static class DriverProgram
 {
     public static void Run(string[] args)
     {
-        if (args.Length == 2 && args[0] == "--pipe")
+        DriverOptions options = DriverOptions.Parse(args);
+        if (options.Pipe.Length > 0)
         {
-            ServePipe(args[1]);
+            ServePipe(options);
             return;
         }
-        if (args.Length != 0)
-        {
-            throw new ArgumentException($"usage: driver [--pipe <name>], got: {string.Join(' ', args)}");
-        }
-        ServeStandardStreams();
+        ServeStandardStreams(options);
     }
 
-    private static void ServeStandardStreams()
+    /// <summary>Records only while it acts itself: a driver in the screen's session records what it does there.</summary>
+    private static void ServeStandardStreams(DriverOptions options)
     {
         UTF8Encoding encoding = new(false);
         using StreamReader input = new(Console.OpenStandardInput(), encoding);
         using StreamWriter output = new(Console.OpenStandardOutput(), encoding) { AutoFlush = true };
         using UIA3Automation automation = new();
         ControlActions actions = new(automation);
+        OpenedWindows opened = new(automation);
         RemoteDriver? remote = null;
+        using ScreenRecorder? recorder = options.Recorder();
         try
         {
             for (string? line = input.ReadLine(); line is not null; line = input.ReadLine())
@@ -41,37 +43,55 @@ internal static class DriverProgram
                 DriverRequest request = Protocol.ParseLine<DriverRequest>(line);
                 try
                 {
+                    if (request.Action == "launch")
+                    {
+                        request = ProgramLaunches.InFolder(request, Directory.GetCurrentDirectory());
+                    }
                     Captured captured;
+                    bool screenNotReached = remote is null && ConsoleSessions.OwnSession != ConsoleSessions.ScreenSession;
                     if (request.Action == "console")
                     {
                         remote?.Dispose();
                         remote = null;
                         string user = Protocol.Arguments<ConsoleUser>(request).User;
                         ConsoleSessions.MoveSessionToConsole(user);
-                        if (!string.Equals(user, Environment.UserName, StringComparison.OrdinalIgnoreCase))
+                        if (ConsoleSessions.SessionOf(user) != ConsoleSessions.OwnSession)
                         {
-                            remote = RemoteDriver.Start(user);
+                            remote = RemoteDriver.Start(user, options.VideoFolder);
                         }
                         captured = new Captured([], "", "");
                     }
-                    else if (remote is not null)
+                    else if (request.Action == "close_opened_windows" && screenNotReached)
                     {
-                        captured = remote.Send(request);
+                        // No action reached the screen's session yet, so this driver opened nothing there.
+                        captured = new Captured([], "", "");
                     }
                     else
                     {
-                        captured = Act(actions, request);
+                        if (screenNotReached)
+                        {
+                            remote = RemoteDriver.StartOnScreen(options.VideoFolder);
+                        }
+                        if (remote is null)
+                        {
+                            Recording? video = recorder?.Started();
+                            captured = Act(actions, opened, request) with { Video = video };
+                        }
+                        else
+                        {
+                            captured = remote.Send(request);
+                        }
                     }
                     if (captured.ActedThrough.Length > 0)
                     {
-                        Console.Error.WriteLine($"{request.Action} {request.Args.GetRawText()}: {captured.ActedThrough}");
+                        Console.Error.WriteLine($"{request.Action} {Protocol.LoggedArguments(request)}: {captured.ActedThrough}");
                     }
-                    output.WriteLine(Protocol.FormatLine(new DriverReply(request.Id, true, "", captured.Files, captured.Text)));
+                    output.WriteLine(Protocol.FormatLine(new DriverReply(request.Id, true, "", captured.Files, captured.Text, captured.Video)));
                 }
                 catch (Exception actionError)
                 {
                     // Every error goes back to storytime as the reply's error, which names the step and the action.
-                    output.WriteLine(Protocol.FormatLine(new DriverReply(request.Id, false, actionError.Message, [], "")));
+                    output.WriteLine(Protocol.FormatLine(new DriverReply(request.Id, false, actionError.Message, [], "", null)));
                 }
             }
         }
@@ -81,33 +101,37 @@ internal static class DriverProgram
         }
     }
 
-    private static void ServePipe(string pipeName)
+    private static void ServePipe(DriverOptions options)
     {
-        using NamedPipeServerStream pipe = new(pipeName, PipeDirection.InOut);
+        using NamedPipeServerStream pipe = new(options.Pipe, PipeDirection.InOut);
         pipe.WaitForConnection();
         UTF8Encoding encoding = new(false);
         using StreamReader input = new(pipe, encoding);
-        using StreamWriter output = new(pipe, encoding) { AutoFlush = true };
+        // Not disposed: storytime closes the pipe first, and disposing a writer on a closed pipe throws.
+        StreamWriter output = new(pipe, encoding, -1, true) { AutoFlush = true };
         using UIA3Automation automation = new();
         ControlActions actions = new(automation);
+        OpenedWindows opened = new(automation);
+        using ScreenRecorder? recorder = options.Recorder();
         for (string? line = input.ReadLine(); line is not null; line = input.ReadLine())
         {
             DriverRequest request = Protocol.ParseLine<DriverRequest>(line);
             RemoteReply reply;
             try
             {
-                Captured captured = Act(actions, request);
-                reply = new RemoteReply(new DriverReply(request.Id, true, "", captured.Files, captured.Text), captured.ActedThrough);
+                Recording? video = recorder?.Started();
+                Captured captured = Act(actions, opened, request);
+                reply = new RemoteReply(new DriverReply(request.Id, true, "", captured.Files, captured.Text, video), captured.ActedThrough);
             }
             catch (Exception actionError)
             {
-                reply = new RemoteReply(new DriverReply(request.Id, false, actionError.Message, [], ""), "");
+                reply = new RemoteReply(new DriverReply(request.Id, false, actionError.Message, [], "", null), "");
             }
             output.WriteLine(Protocol.FormatLine(reply));
         }
     }
 
-    private static Captured Act(ControlActions actions, DriverRequest request)
+    private static Captured Act(ControlActions actions, OpenedWindows opened, DriverRequest request)
     {
         switch (request.Action)
         {
@@ -119,7 +143,26 @@ internal static class DriverProgram
                 return new Captured([], "", actions.Pick(Protocol.Arguments<PickedItem>(request)));
             case "shot":
                 WindowShot shot = Protocol.Arguments<WindowShot>(request);
+                if (shot.Mark is { Count: > 0 })
+                {
+                    throw new NotSupportedException($"only a web shot takes mark, and the shot of window '{shot.Window}' " +
+                        "is a Windows shot: take mark out of it");
+                }
+                if (shot.Height != "")
+                {
+                    throw new NotSupportedException($"only a web shot takes height, and the shot of window '{shot.Window}' " +
+                        "is a Windows shot: take height out of it");
+                }
                 return new Captured([shot.Path], WindowShots.SaveWindowShot(shot, actions), "");
+            case "launch":
+                return new Captured([], "", ProgramLaunches.Start(Protocol.Arguments<FolderLaunch>(request)));
+            case "window_text":
+                IntPtr hwnd = TitledWindows.ShowTitled(Protocol.Arguments<WindowTextRequest>(request).Window);
+                return new Captured([], actions.WindowText(hwnd), "");
+            case "controls":
+                return new Captured([], actions.ListControls(Protocol.Arguments<ControlFilter>(request)), "");
+            case "close_opened_windows":
+                return new Captured([], opened.CloseNew(), "");
             case "console":
                 throw new InvalidOperationException("console is for the driver storytime started, not one in another session");
             default:

@@ -21,6 +21,11 @@ internal static class ConsoleSessions
     public static readonly string SharedFolder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "storytime");
 
+    public static int OwnSession => Process.GetCurrentProcess().SessionId;
+
+    /// <summary>The session on the screen, whose desktop UI Automation and window capture reach.</summary>
+    public static int ScreenSession => (int)NativeMethods.WTSGetActiveConsoleSessionId();
+
     /// <summary>A session whose user cannot be read throws only when no other session matches, since it may be user's.</summary>
     public static int SessionOf(string user)
     {
@@ -149,18 +154,25 @@ internal sealed class RemoteDriver : IDisposable
     private readonly NamedPipeClientStream _pipe;
     private readonly StreamReader _reader;
     private readonly StreamWriter _writer;
+    private readonly string _videoFolder;
+    private string _sharedVideo = "";
 
-    private RemoteDriver(string user, ScheduledTask task, NamedPipeClientStream pipe)
+    private RemoteDriver(string user, ScheduledTask task, NamedPipeClientStream pipe, string videoFolder)
     {
         _user = user;
         _task = task;
         _pipe = pipe;
+        _videoFolder = videoFolder;
         UTF8Encoding encoding = new(false);
         _reader = new StreamReader(pipe, encoding);
         _writer = new StreamWriter(pipe, encoding) { AutoFlush = true };
     }
 
-    public static RemoteDriver Start(string user)
+    /// <summary>
+    /// A videoFolder that is not empty makes the driver record the screen to the shared folder, and moves the recording
+    /// there once that driver ended.
+    /// </summary>
+    public static RemoteDriver Start(string user, string videoFolder)
     {
         if (!Directory.Exists(ConsoleSessions.SharedFolder))
         {
@@ -185,7 +197,12 @@ internal sealed class RemoteDriver : IDisposable
         File.Copy(driverPath, copiedDriver, true);
         string pipeName = $"storytime-{Environment.ProcessId}-{user}";
         string taskName = $"storytime-driver-{Environment.ProcessId}-{user}";
-        ScheduledTask task = ConsoleSessions.StartOneShotTask(taskName, copiedDriver, $"--pipe {pipeName}", user, TaskLogonType.InteractiveToken);
+        string arguments = $"--pipe {pipeName}";
+        if (videoFolder.Length > 0)
+        {
+            arguments += $" --video \"{ConsoleSessions.SharedFolder}\"";
+        }
+        ScheduledTask task = ConsoleSessions.StartOneShotTask(taskName, copiedDriver, arguments, user, TaskLogonType.InteractiveToken);
         NamedPipeClientStream pipe = new(".", pipeName, PipeDirection.InOut);
         try
         {
@@ -198,7 +215,20 @@ internal sealed class RemoteDriver : IDisposable
             throw new TimeoutException($"the driver started in {user}'s session opened no pipe within " +
                 $"{ConsoleSessions.ConsoleTimeout.TotalSeconds} s, and its task ended with {exitCode}");
         }
-        return new RemoteDriver(user, task, pipe);
+        return new RemoteDriver(user, task, pipe, videoFolder);
+    }
+
+    /// <summary>For a driver started outside the screen's session, which must be this user's.</summary>
+    public static RemoteDriver StartOnScreen(string videoFolder)
+    {
+        string user = Environment.UserName;
+        if (ConsoleSessions.SessionOf(user) != ConsoleSessions.ScreenSession)
+        {
+            throw new InvalidOperationException($"the driver runs in session {ConsoleSessions.OwnSession}, which is not on " +
+                $"the screen, and the screen's session {ConsoleSessions.ScreenSession} is not {user}'s: sign {user} in on " +
+                "the screen, or start with a console step");
+        }
+        return Start(user, videoFolder);
     }
 
     /// <summary>Its shot goes to the shared folder, and moves from there to the path storytime asked for.</summary>
@@ -223,13 +253,23 @@ internal sealed class RemoteDriver : IDisposable
         {
             throw new RemoteActionException(remote.Reply.Error);
         }
-        string actedThrough = $"{remote.ActedThrough}, in {_user}'s session";
+        string actedThrough = "";
+        if (remote.ActedThrough.Length > 0)
+        {
+            actedThrough = $"{remote.ActedThrough}, in {_user}'s session";
+        }
+        Recording? video = null;
+        if (remote.Reply.Video is not null)
+        {
+            _sharedVideo = remote.Reply.Video.File;
+            video = remote.Reply.Video with { File = Path.Combine(_videoFolder, Path.GetFileName(_sharedVideo)) };
+        }
         if (shotPath.Length == 0)
         {
-            return new Captured([], "", actedThrough);
+            return new Captured([], remote.Reply.Text, actedThrough) { Video = video };
         }
         File.Move(remote.Reply.Files[0], shotPath, true);
-        return new Captured([shotPath], remote.Reply.Text, actedThrough);
+        return new Captured([shotPath], remote.Reply.Text, actedThrough) { Video = video };
     }
 
     /// <summary>When its user signed out, the pipe is broken already and its task has ended.</summary>
@@ -247,6 +287,10 @@ internal sealed class RemoteDriver : IDisposable
         if (exitCode != 0)
         {
             Console.Error.WriteLine($"the driver in {_user}'s session exited with {exitCode}");
+        }
+        if (_sharedVideo.Length > 0)
+        {
+            File.Move(_sharedVideo, Path.Combine(_videoFolder, Path.GetFileName(_sharedVideo)), true);
         }
     }
 }

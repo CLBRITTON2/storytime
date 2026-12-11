@@ -27,19 +27,34 @@ internal sealed class ControlActions(UIA3Automation automation)
     public string Click(Control control)
     {
         (IntPtr hwnd, AutomationElement element, string described) = FindControl(control.Window, control.Id, control.Name);
-        if (element.Patterns.Invoke.TryGetPattern(out IInvokePattern? invoke))
+        // A WPF Hyperlink runs its Click inside Invoke. When that Click opens a modal window (Ziti Desktop Edge's Add by
+        // JWT opens a file dialog), Invoke and every later UI Automation call to the app time out until it closes.
+        bool wpfHyperlink = element.ControlType == ControlType.Hyperlink && element.FrameworkType == FrameworkType.Wpf;
+        if (!wpfHyperlink && element.Patterns.Invoke.TryGetPattern(out IInvokePattern? invoke))
         {
             invoke.Invoke();
             Wait.UntilResponsive(hwnd, _responsiveTimeout);
             return "Invoke pattern";
         }
-        ClickWithMouse(hwnd, element, control.Window, described, "Invoke");
-        return "real mouse, no Invoke pattern";
+        string whyMouse = "has no Invoke pattern";
+        if (wpfHyperlink)
+        {
+            whyMouse = "is a WPF hyperlink, whose Invoke blocks while a window its click opens is open";
+        }
+        ClickWithMouse(hwnd, element, control.Window, described, whyMouse);
+        return $"real mouse, the control {whyMouse}";
     }
 
     public string Type(TypedText typed)
     {
-        (IntPtr hwnd, AutomationElement element, string described) = FindControl(typed.Window, typed.Id, typed.Name);
+        (IntPtr hwnd, AutomationElement found, string described) = FindControl(typed.Window, typed.Id, typed.Name);
+        // The file dialog's File name box is a combo box and its edit, both with AutomationId 1148, and the dialog
+        // reads only the edit.
+        AutomationElement element = found;
+        if (found.ControlType == ControlType.ComboBox)
+        {
+            element = found.FindFirstChild(condition => condition.ByControlType(ControlType.Edit)) ?? found;
+        }
         // A Win32 edit's Value pattern comes from UI Automation's proxy, which sets the text with WM_SETTEXT. The file
         // dialog behind Save as does not see that text, and saves under the name it suggested.
         bool win32Edit = element.ControlType == ControlType.Edit && element.FrameworkType == FrameworkType.Win32;
@@ -56,7 +71,13 @@ internal sealed class ControlActions(UIA3Automation automation)
         }
         try
         {
-            ClickWithMouse(hwnd, element, typed.Window, described, "Value");
+            ClickWithMouse(hwnd, element, typed.Window, described, missing);
+            // The keys go to whichever control has the focus: a file dialog's File name box once lost them to its file list.
+            element.Focus();
+            if (!Retry.WhileFalse(() => element.Properties.HasKeyboardFocus.ValueOrDefault, _responsiveTimeout, _pollInterval).Result)
+            {
+                throw new InvalidOperationException($"it did not take the keyboard focus within {_responsiveTimeout.TotalSeconds} s");
+            }
             Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
             Keyboard.Type(VirtualKeyShort.BACK);
             foreach (char character in typed.Text)
@@ -139,6 +160,38 @@ internal sealed class ControlActions(UIA3Automation automation)
         return string.Join("\n", texts);
     }
 
+    /// <summary>A filter needs a Name or a Kind, since a whole window can list thousands of controls.</summary>
+    public string ListControls(ControlFilter filter)
+    {
+        if (filter.Name.Length == 0 && filter.Kind.Length == 0)
+        {
+            throw new ArgumentException($"listing the controls of window '{filter.Window}' needs a name or a kind to filter by");
+        }
+        IntPtr hwnd = TitledWindows.ShowTitled(filter.Window);
+        List<string> lines = [];
+        foreach (AutomationElement element in automation.FromHandle(hwnd).FindAllDescendants())
+        {
+            if (element.Properties.IsOffscreen.ValueOrDefault)
+            {
+                continue;
+            }
+            string kind = element.Properties.ControlType.ValueOrDefault.ToString();
+            string name = element.Properties.Name.ValueOrDefault ?? "";
+            bool kindMatches = filter.Kind.Length == 0 || string.Equals(kind, filter.Kind, StringComparison.OrdinalIgnoreCase);
+            bool nameMatches = filter.Name.Length == 0 || name.Contains(filter.Name, StringComparison.OrdinalIgnoreCase);
+            if (kindMatches && nameMatches)
+            {
+                lines.Add($"{kind} id=\"{element.Properties.AutomationId.ValueOrDefault ?? ""}\" name=\"{name}\"");
+            }
+        }
+        if (lines.Count == 0)
+        {
+            throw new InvalidOperationException($"window '{filter.Window}' has no control on screen of kind '{filter.Kind}' " +
+                $"whose name holds '{filter.Name}'");
+        }
+        return string.Join("\n", lines);
+    }
+
     private string? PickInCombo(IntPtr hwnd, AutomationElement combo, PickedItem picked)
     {
         string expandedThrough;
@@ -150,7 +203,7 @@ internal sealed class ControlActions(UIA3Automation automation)
         }
         else
         {
-            ClickWithMouse(hwnd, combo, picked.Window, $"combo box '{combo.Name}'", "ExpandCollapse");
+            ClickWithMouse(hwnd, combo, picked.Window, $"combo box '{combo.Name}'", "has no ExpandCollapse pattern");
             expandedThrough = "real mouse, no ExpandCollapse pattern";
         }
         ConditionBase itemCondition = automation.ConditionFactory.ByName(picked.Item);
@@ -169,7 +222,7 @@ internal sealed class ControlActions(UIA3Automation automation)
         }
         else
         {
-            ClickWithMouse(hwnd, item, picked.Window, $"item '{picked.Item}'", "SelectionItem");
+            ClickWithMouse(hwnd, item, picked.Window, $"item '{picked.Item}'", "has no SelectionItem pattern");
             selectedThrough = "real mouse, no SelectionItem pattern";
         }
         Wait.UntilResponsive(hwnd, _responsiveTimeout);
@@ -183,7 +236,7 @@ internal sealed class ControlActions(UIA3Automation automation)
             expander.Collapse();
             return;
         }
-        ClickWithMouse(hwnd, combo, window, $"combo box '{combo.Name}'", "ExpandCollapse");
+        ClickWithMouse(hwnd, combo, window, $"combo box '{combo.Name}'", "has no ExpandCollapse pattern");
     }
 
     private (IntPtr Hwnd, AutomationElement Element, string Described) FindControl(string window, string id, string name)
@@ -228,10 +281,10 @@ internal sealed class ControlActions(UIA3Automation automation)
     }
 
     /// <summary>
-    /// The cursor then moves to the screen's top left corner, so no control shows its hover look in a shot. A busy app
-    /// can handle the click late and then ignore it if the cursor has already left, so it waits for the app first.
+    /// The cursor stays on the control until the next shot moves it: moved away right after the click, a WPF hyperlink
+    /// in an inactive window sometimes did not run its click.
     /// </summary>
-    private static void ClickWithMouse(IntPtr hwnd, AutomationElement element, string window, string described, string pattern)
+    private static void ClickWithMouse(IntPtr hwnd, AutomationElement element, string window, string described, string whyMouse)
     {
         try
         {
@@ -239,12 +292,11 @@ internal sealed class ControlActions(UIA3Automation automation)
             Rectangle bounds = element.BoundingRectangle;
             Mouse.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
             Wait.UntilResponsive(hwnd, _responsiveTimeout);
-            Mouse.Position = Point.Empty;
         }
         catch (Exception clickError)
         {
-            throw new MissingPatternException($"{described} in window '{window}' has no {pattern} pattern, and the real " +
-                $"mouse click failed: {clickError.Message}", clickError);
+            throw new MissingPatternException($"{described} in window '{window}' {whyMouse}, and the real mouse click " +
+                $"failed: {clickError.Message}", clickError);
         }
     }
 }

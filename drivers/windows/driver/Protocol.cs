@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 
@@ -5,7 +6,8 @@ namespace Storytime.WindowsDriver;
 
 internal sealed record DriverRequest(int Id, string Action, JsonElement Args);
 
-internal sealed record DriverReply(int Id, bool Ok, string Error, IReadOnlyList<string> Files, string Text);
+/// <summary>Video is the recording that shows the action, set by a driver started with --video.</summary>
+internal sealed record DriverReply(int Id, bool Ok, string Error, IReadOnlyList<string> Files, string Text, Recording? Video);
 
 /// <summary>Id and Name come as empty strings when the story leaves them out.</summary>
 internal sealed record Control(string Window, string Id, string Name);
@@ -16,11 +18,66 @@ internal sealed record PickedItem(string Window, string Id, string Name, string 
 
 internal sealed record Crop(int X, int Y, int Width, int Height);
 
-internal sealed record WindowShot(string Window, Crop? Crop, string Path);
+/// <summary>Height is "window" or empty, as the run story gives it.</summary>
+internal sealed record WindowShot(string Window, Crop? Crop, IReadOnlyList<string>? Mark, string Height, string Path);
 
 internal sealed record ConsoleUser(string User);
 
-internal sealed record Captured(IReadOnlyList<string> Files, string Text, string ActedThrough);
+internal sealed record WindowTextRequest(string Window);
+
+/// <summary>Arguments is null when the story gives none.</summary>
+internal sealed record ProgramLaunch(string Program, IReadOnlyList<string>? Arguments);
+
+/// <summary>A launch with the folder its relative paths are in, which the driver in the screen's session needs.</summary>
+internal sealed record FolderLaunch(string Program, IReadOnlyList<string> Arguments, string Folder);
+
+/// <summary>Name is a part of a control's name and Kind its UI Automation control type. Either may be empty.</summary>
+internal sealed record ControlFilter(string Window, string Name, string Kind);
+
+internal sealed record Captured(IReadOnlyList<string> Files, string Text, string ActedThrough)
+{
+    public Recording? Video { get; init; }
+}
+
+/// <summary>Pipe and VideoFolder are empty when the command line leaves them out.</summary>
+internal sealed record DriverOptions(string Pipe, string VideoFolder)
+{
+    private const string _usage = "usage: driver [--pipe <name>] [--video <folder>]";
+
+    public static DriverOptions Parse(IReadOnlyList<string> args)
+    {
+        string pipe = "";
+        string videoFolder = "";
+        for (int index = 0; index < args.Count; index += 2)
+        {
+            if (index + 1 == args.Count)
+            {
+                throw new ArgumentException($"{_usage}, got: {string.Join(' ', args)}");
+            }
+            switch (args[index])
+            {
+                case "--pipe" when pipe.Length == 0:
+                    pipe = args[index + 1];
+                    break;
+                case "--video" when videoFolder.Length == 0:
+                    videoFolder = args[index + 1];
+                    break;
+                default:
+                    throw new ArgumentException($"{_usage}, got: {string.Join(' ', args)}");
+            }
+        }
+        return new DriverOptions(pipe, videoFolder);
+    }
+
+    public ScreenRecorder? Recorder()
+    {
+        if (VideoFolder.Length == 0)
+        {
+            return null;
+        }
+        return new ScreenRecorder(VideoFolder);
+    }
+}
 
 /// <summary>What the driver in another session sends back over the pipe: the reply, and how it acted.</summary>
 internal sealed record RemoteReply(DriverReply Reply, string ActedThrough);
@@ -63,5 +120,16 @@ internal static class Protocol
     public static string FormatLine<T>(T value)
     {
         return JsonSerializer.Serialize(value, _options);
+    }
+
+    /// <summary>A type's text can be a password or a one-time code, so a type's log line names only the control.</summary>
+    public static string LoggedArguments(DriverRequest request)
+    {
+        if (request.Action == "type")
+        {
+            TypedText typed = Arguments<TypedText>(request);
+            return FormatLine(new Control(typed.Window, typed.Id, typed.Name));
+        }
+        return request.Args.GetRawText();
     }
 }
