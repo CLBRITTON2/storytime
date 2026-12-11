@@ -36,21 +36,36 @@ type RunStep struct {
 	Audience Audience `yaml:"audience"`
 }
 
+// Action's fields are omitted when empty, so an action written back out as YAML holds only the key that is set.
 type Action struct {
-	Click   *Control     `yaml:"click"`
-	Type    *TypedText   `yaml:"type"`
-	Pick    *PickedItem  `yaml:"pick"`
-	Shot    *WindowShot  `yaml:"shot"`
-	Browse  *PageVisit   `yaml:"browse"`
-	Log     *LogExcerpt  `yaml:"log"`
-	Command string       `yaml:"command"`
-	Console *ConsoleUser `yaml:"console"`
-	Open    *PageOpen    `yaml:"open"`
-	Use     *ActionUse   `yaml:"use"`
+	Click    *Control       `yaml:"click,omitempty"`
+	Type     *TypedText     `yaml:"type,omitempty"`
+	Pick     *PickedItem    `yaml:"pick,omitempty"`
+	Shot     *WindowShot    `yaml:"shot,omitempty"`
+	Browse   *PageVisit     `yaml:"browse,omitempty"`
+	Log      *LogExcerpt    `yaml:"log,omitempty"`
+	Command  string         `yaml:"command,omitempty"`
+	Console  *ConsoleUser   `yaml:"console,omitempty"`
+	Open     *PageOpen      `yaml:"open,omitempty"`
+	Download *FileDownload  `yaml:"download,omitempty"`
+	Launch   *ProgramLaunch `yaml:"launch,omitempty"`
+	Use      *ActionUse     `yaml:"use,omitempty"`
 }
 
 type PageOpen struct {
 	URL string `yaml:"url" json:"url"`
+}
+
+// FileDownload clicks the control and saves the file the browser downloads to Path, relative to the story file.
+type FileDownload struct {
+	Control `yaml:",inline"`
+	Path    string `yaml:"path" json:"path"`
+}
+
+// ProgramLaunch starts Program on the screen. A relative Program path or argument is relative to the story file.
+type ProgramLaunch struct {
+	Program   string   `yaml:"program" json:"program"`
+	Arguments []string `yaml:"arguments,omitempty" json:"arguments"`
 }
 
 // ConsoleUser moves the Windows session of User, signed in already, to the screen.
@@ -70,14 +85,17 @@ type namedActions map[string]yaml.Node
 
 type Control struct {
 	Window string `yaml:"window" json:"window"`
-	ID     string `yaml:"id" json:"id"`
-	Name   string `yaml:"name" json:"name"`
+	ID     string `yaml:"id,omitempty" json:"id"`
+	Name   string `yaml:"name,omitempty" json:"name"`
 }
 
-// TypedText replaces the control's text with Text, typed key by key.
+// TypedText replaces the control's text with Text, typed key by key. A story sets Text or From.
 type TypedText struct {
 	Control `yaml:",inline"`
-	Text    string `yaml:"text" json:"text"`
+	Text    string `yaml:"text,omitempty" json:"text"`
+	// From is a command line whose stdout is the text, run through the story's shell with the window's text in
+	// STORYTIME_WINDOW_TEXT. A driver never gets it: storytime runs it and sends its output as Text.
+	From string `yaml:"from,omitempty" json:"-"`
 }
 
 type PickedItem struct {
@@ -88,8 +106,22 @@ type PickedItem struct {
 type WindowShot struct {
 	Window string `yaml:"window" json:"window"`
 	// Crop is in the window's pixels, from its top left corner. A shot with no Crop takes the whole window.
-	Crop *Rectangle `yaml:"crop" json:"crop"`
+	Crop *Rectangle `yaml:"crop,omitempty" json:"crop"`
+	// Mark names elements the way click names them. A web shot highlights each, and the Windows driver
+	// refuses it.
+	Mark []string `yaml:"mark,omitempty" json:"mark"`
+	// The Windows driver refuses ShotHeightWindow.
+	Height ShotHeight `yaml:"height,omitempty" json:"height"`
 }
+
+type ShotHeight string
+
+const (
+	// ShotHeightContent grows the window to the page's content, up to 3000 pixels.
+	ShotHeightContent ShotHeight = ""
+	// ShotHeightWindow keeps the window's own height, for a page whose content would make a towering shot.
+	ShotHeightWindow ShotHeight = "window"
+)
 
 type Rectangle struct {
 	X      int `yaml:"x" json:"x"`
@@ -104,28 +136,31 @@ type PageVisit struct {
 	Height int64  `yaml:"height"`
 }
 
-// LogExcerpt is the lines of File that match Match. A named group `time` in Match fills the line's time column and
-// a named group `text` its text. A line that matches OK is marked ok, one that matches Failed is marked failed.
+// LogExcerpt is every line written to File. In a line that matches Match, a named group `time` fills the line's time
+// column and a named group `text` its text; a line that does not match shows whole, with no time. A line that matches
+// OK is marked ok, one that matches Failed is marked failed.
 type LogExcerpt struct {
 	File   string `yaml:"file"`
 	Name   string `yaml:"name"`
 	Match  string `yaml:"match"`
-	OK     string `yaml:"ok"`
-	Failed string `yaml:"failed"`
+	OK     string `yaml:"ok,omitempty"`
+	Failed string `yaml:"failed,omitempty"`
 }
 
 type ActionName string
 
 const (
-	ClickAction   ActionName = "click"
-	TypeAction    ActionName = "type"
-	PickAction    ActionName = "pick"
-	ShotAction    ActionName = "shot"
-	BrowseAction  ActionName = "browse"
-	LogAction     ActionName = "log"
-	CommandAction ActionName = "command"
-	ConsoleAction ActionName = "console"
-	OpenAction    ActionName = "open"
+	ClickAction    ActionName = "click"
+	TypeAction     ActionName = "type"
+	PickAction     ActionName = "pick"
+	ShotAction     ActionName = "shot"
+	BrowseAction   ActionName = "browse"
+	LogAction      ActionName = "log"
+	CommandAction  ActionName = "command"
+	ConsoleAction  ActionName = "console"
+	OpenAction     ActionName = "open"
+	DownloadAction ActionName = "download"
+	LaunchAction   ActionName = "launch"
 )
 
 // Name is the action's key in the story file, the first one set.
@@ -147,6 +182,10 @@ func (a Action) Name() ActionName {
 		return ConsoleAction
 	case a.Open != nil:
 		return OpenAction
+	case a.Download != nil:
+		return DownloadAction
+	case a.Launch != nil:
+		return LaunchAction
 	default:
 		return CommandAction
 	}
@@ -196,11 +235,12 @@ func LoadRunStory(storyPath string) (RunStory, error) {
 			return RunStory{}, &StepError{StoryPath: storyPath, StepNumber: index + 1, Problem: problem}
 		}
 		for _, action := range step.Do {
-			hasCommands = hasCommands || action.Name() == CommandAction
+			runsThroughShell := action.Name() == CommandAction || (action.Type != nil && action.Type.From != "")
+			hasCommands = hasCommands || runsThroughShell
 		}
 	}
 	if hasCommands && len(loaded.Shell) == 0 {
-		return RunStory{}, fmt.Errorf("%s: setup, teardown and command run through shell, and the story sets none", storyPath)
+		return RunStory{}, fmt.Errorf("%s: setup, teardown, command and type's from run through shell, and the story sets none", storyPath)
 	}
 	return loaded, nil
 }
@@ -217,7 +257,8 @@ func runStepProblem(step RunStep, runStory RunStory) string {
 			return fmt.Sprintf("action %d: %s", index+1, problem)
 		}
 		name := action.Name()
-		needsDriver := slices.Contains([]ActionName{ClickAction, TypeAction, PickAction, ShotAction, ConsoleAction, OpenAction}, name)
+		needsDriver := slices.Contains([]ActionName{ClickAction, TypeAction, PickAction, ShotAction, ConsoleAction, OpenAction,
+			DownloadAction, LaunchAction}, name)
 		if needsDriver && len(runStory.Drivers) == 0 {
 			return fmt.Sprintf("action %d: %s needs a driver, and the story names none", index+1, action.Name())
 		}
@@ -332,13 +373,13 @@ func actionSubject(action Action) string {
 	}
 }
 
-const oneActionProblem = "set exactly one of click, type, pick, shot, browse, log, command, console, open and use"
+const oneActionProblem = "set exactly one of click, type, pick, shot, browse, log, command, console, open, download, launch and use"
 
 func setCount(action Action) int {
 	set := 0
 	for _, isSet := range []bool{action.Click != nil, action.Type != nil, action.Pick != nil, action.Shot != nil,
 		action.Browse != nil, action.Log != nil, action.Command != "", action.Console != nil, action.Open != nil,
-		action.Use != nil} {
+		action.Download != nil, action.Launch != nil, action.Use != nil} {
 		if isSet {
 			set++
 		}
@@ -354,7 +395,7 @@ func actionProblem(action Action) string {
 	case ClickAction:
 		return controlProblem(*action.Click)
 	case TypeAction:
-		return controlProblem(action.Type.Control)
+		return TypeProblem(*action.Type)
 	case PickAction:
 		if action.Pick.Item == "" {
 			return "pick has no item"
@@ -371,12 +412,15 @@ func actionProblem(action Action) string {
 		if crop := action.Shot.Crop; crop != nil && (crop.Width <= 0 || crop.Height <= 0) {
 			return fmt.Sprintf("shot crop is %d by %d, and both must be above 0", crop.Width, crop.Height)
 		}
+		if height := action.Shot.Height; height != ShotHeightContent && height != ShotHeightWindow {
+			return fmt.Sprintf("shot height is %q, and the one height a shot takes is %q", height, ShotHeightWindow)
+		}
 	case BrowseAction:
 		if action.Browse.URL == "" || action.Browse.Width <= 0 || action.Browse.Height <= 0 {
 			return "browse needs url, and width and height above 0"
 		}
 	case LogAction:
-		return logProblem(*action.Log)
+		return LogProblem(*action.Log)
 	case ConsoleAction:
 		if action.Console.User == "" {
 			return "console has no user"
@@ -384,6 +428,15 @@ func actionProblem(action Action) string {
 	case OpenAction:
 		if action.Open.URL == "" {
 			return "open has no url"
+		}
+	case DownloadAction:
+		if action.Download.Path == "" {
+			return "download has no path"
+		}
+		return controlProblem(action.Download.Control)
+	case LaunchAction:
+		if action.Launch.Program == "" {
+			return "launch has no program"
 		}
 	}
 	return ""
@@ -399,7 +452,14 @@ func controlProblem(control Control) string {
 	return ""
 }
 
-func logProblem(excerpt LogExcerpt) string {
+func TypeProblem(typed TypedText) string {
+	if (typed.Text == "") == (typed.From == "") {
+		return fmt.Sprintf("type into window %q sets text %q and from %q, set exactly one", typed.Window, typed.Text, typed.From)
+	}
+	return controlProblem(typed.Control)
+}
+
+func LogProblem(excerpt LogExcerpt) string {
 	if excerpt.File == "" || excerpt.Name == "" || excerpt.Match == "" {
 		return "log needs file, name and match"
 	}

@@ -1,11 +1,15 @@
 package render
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"html"
 	"html/template"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"mime"
 	"os"
 	"path/filepath"
@@ -32,25 +36,34 @@ type storyCard struct {
 	Who    template.HTML
 	Steps  []stepCard
 	Under  template.HTML
+	// Video is the file name of the story's video in the page's folder, empty when the story has none.
+	Video string
 }
 
 type stepCard struct {
-	Number  int
-	Image   template.URL
-	URL     string
-	Bar     string
-	Lines   []story.LogLine
-	Caption template.HTML
+	Number        int
+	Image         template.URL
+	Columns       int
+	URL           string
+	Bar           string
+	HasVerboseBox bool
+	Lines         []story.LogLine
+	Caption       template.HTML
 }
 
-// WriteHTML writes the page for audience as one file, with each shot inlined as a data URL.
+// WriteHTML writes the page for audience, with each shot inlined as a data URL. A story's video is not inlined: the
+// page points at VideoFileName next to it.
 func WriteHTML(page story.Page, audience story.Audience, htmlPath string) error {
-	view := pageView{Title: page.Title, Summary: proseParagraphs(page.Summary), Tested: proseParagraphs(page.Tested)}
+	view := pageView{Title: page.Title, Summary: proseParagraphs(page.Summary),
+		Tested: proseParagraphs(page.Tested)}
 	for _, fullStory := range page.Stories {
 		audienceStory := fullStory.ForAudience(audience)
 		card := storyCard{Anchor: audienceStory.Anchor, Title: audienceStory.Title, Who: proseHTML(audienceStory.Who)}
 		if audienceStory.Under != nil {
 			card.Under = proseHTML(audienceStory.Under.Text)
+		}
+		if audienceStory.Video != "" {
+			card.Video = VideoFileName(audienceStory)
 		}
 		for index, step := range audienceStory.Steps {
 			stepShown, err := stepCardOf(step, index+1)
@@ -69,16 +82,19 @@ func WriteHTML(page story.Page, audience story.Audience, htmlPath string) error 
 }
 
 func stepCardOf(step story.Step, number int) (stepCard, error) {
-	card := stepCard{Number: number, Caption: proseHTML(step.Caption)}
+	card := stepCard{Number: number, Columns: 3, Caption: proseHTML(step.Caption)}
 	var err error
 	switch step.Kind() {
 	case story.ShotStep:
-		card.Image, err = dataURL(step.Shot)
+		card.Image, card.Columns, err = windowShot(step.Shot)
 	case story.BrowserStep:
-		card.Image, err = dataURL(step.Browser)
+		var content []byte
+		content, err = os.ReadFile(step.Browser)
+		card.Image = dataURL(step.Browser, content)
 		card.URL = step.URL
 	case story.LogStep:
 		card.Bar = step.Log
+		card.HasVerboseBox = true
 		card.Lines = step.Lines
 	case story.CommandStep:
 		card.Bar = step.Command
@@ -92,13 +108,33 @@ func stepCardOf(step story.Step, number int) (stepCard, error) {
 	return card, nil
 }
 
-func dataURL(imagePath string) (template.URL, error) {
-	content, err := os.ReadFile(imagePath)
-	if err != nil {
-		return "", err
-	}
+// VideoFileName is the name the story's video has next to the page: the story's anchor, so stories do not share one.
+func VideoFileName(shown story.Story) string {
+	return shown.Anchor + filepath.Ext(shown.Video)
+}
+
+func dataURL(imagePath string, content []byte) template.URL {
 	mediaType := mime.TypeByExtension(filepath.Ext(imagePath))
-	return template.URL("data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(content)), nil
+	return template.URL("data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(content))
+}
+
+// A shot wider than the whole row is the one drawn smaller than its own size.
+func windowShot(shotPath string) (template.URL, int, error) {
+	content, err := os.ReadFile(shotPath)
+	if err != nil {
+		return "", 0, err
+	}
+	size, _, err := image.DecodeConfig(bytes.NewReader(content))
+	if err != nil {
+		return "", 0, fmt.Errorf("read the size of %s: %w", shotPath, err)
+	}
+	columns := 1
+	// page.html.tmpl lays out a 1056 px row as three 340 px columns with 18 px gaps, and a step's first 40 px hold
+	// its number and timeline: a shot has 300 px in one column, 658 px in two and 1016 px in the whole row.
+	for columns < 3 && size.Width > columns*340+(columns-1)*18-40 {
+		columns++
+	}
+	return dataURL(shotPath, content), columns, nil
 }
 
 func proseHTML(text string) template.HTML {

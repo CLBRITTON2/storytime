@@ -18,6 +18,7 @@ func TestLoadRunStory(t *testing.T) {
 	t.Run("commandWithoutShellFails", commandWithoutShellFails)
 	t.Run("pickWithoutItemFailsNamingStep", pickWithoutItemFailsNamingStep)
 	t.Run("cropOfZeroWidthFailsNamingStep", cropOfZeroWidthFailsNamingStep)
+	t.Run("shotHeightOtherThanWindowFailsNamingStep", shotHeightOtherThanWindowFailsNamingStep)
 	t.Run("browseWithoutSizeFailsNamingStep", browseWithoutSizeFailsNamingStep)
 	t.Run("logWithoutMatchFailsNamingStep", logWithoutMatchFailsNamingStep)
 	t.Run("invalidLogPatternFailsNamingStep", invalidLogPatternFailsNamingStep)
@@ -25,6 +26,8 @@ func TestLoadRunStory(t *testing.T) {
 	t.Run("pickWithNeitherIDNorNameLoads", pickWithNeitherIDNorNameLoads)
 	t.Run("consoleWithoutUserFailsNamingStep", consoleWithoutUserFailsNamingStep)
 	t.Run("openWithoutURLFailsNamingStep", openWithoutURLFailsNamingStep)
+	t.Run("downloadWithoutPathFailsNamingStep", downloadWithoutPathFailsNamingStep)
+	t.Run("launchWithoutProgramFailsNamingStep", launchWithoutProgramFailsNamingStep)
 	t.Run("useRunsNamedActionsWithValuesFilledIn", useRunsNamedActionsWithValuesFilledIn)
 	t.Run("useFillsPlaceholderWithNumberAsNumber", useFillsPlaceholderWithNumberAsNumber)
 	t.Run("useOfUnknownNameFailsNamingStep", useOfUnknownNameFailsNamingStep)
@@ -32,6 +35,8 @@ func TestLoadRunStory(t *testing.T) {
 	t.Run("useWithValueTheActionLacksFailsNamingStep", useWithValueTheActionLacksFailsNamingStep)
 	t.Run("useLeavingPlaceholderFailsNamingStep", useLeavingPlaceholderFailsNamingStep)
 	t.Run("namedActionUsingAnotherFailsNamingStep", namedActionUsingAnotherFailsNamingStep)
+	t.Run("typeWithTextAndFromFailsNamingStep", typeWithTextAndFromFailsNamingStep)
+	t.Run("typeWithNeitherTextNorFromFailsNamingStep", typeWithNeitherTextNorFromFailsNamingStep)
 }
 
 func writeRunStory(t *testing.T, storyYAML string) string {
@@ -148,7 +153,7 @@ steps:
 
 	_, err := LoadRunStory(storyPath)
 
-	require.ErrorContains(t, err, "setup, teardown and command run through shell, and the story sets none")
+	require.ErrorContains(t, err, "setup, teardown, command and type's from run through shell, and the story sets none")
 }
 
 func pickWithoutItemFailsNamingStep(t *testing.T) {
@@ -179,6 +184,21 @@ steps:
 
 	stepErr := requireErrorNamesStep(t, err, 1)
 	require.Equal(t, `action 1: shot crop is 0 by 10, and both must be above 0`, stepErr.Problem)
+}
+
+func shotHeightOtherThanWindowFailsNamingStep(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+steps:
+  - do: [{shot: {window: App, height: page}}]
+    caption: Sam looks.
+`)
+
+	_, err := LoadRunStory(storyPath)
+
+	stepErr := requireErrorNamesStep(t, err, 1)
+	require.Equal(t, `action 1: shot height is "page", and the one height a shot takes is "window"`, stepErr.Problem)
 }
 
 func browseWithoutSizeFailsNamingStep(t *testing.T) {
@@ -236,7 +256,7 @@ steps:
 	_, err := LoadRunStory(storyPath)
 
 	stepErr := requireErrorNamesStep(t, err, 1)
-	require.Equal(t, `audience "everyone" is not engineer or overview`, stepErr.Problem)
+	require.Equal(t, `audience "everyone" is not engineer, guide or overview`, stepErr.Problem)
 }
 
 // writeActionsFile writes actions.yaml next to the story file at storyPath.
@@ -289,6 +309,36 @@ steps:
 
 	stepErr := requireErrorNamesStep(t, err, 1)
 	require.Equal(t, "action 1: open has no url", stepErr.Problem)
+}
+
+func downloadWithoutPathFailsNamingStep(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {web: [driver]}
+steps:
+  - do: [{download: {window: Hello, name: Get}}, {shot: {window: Hello}}]
+    caption: Sam downloads the file.
+`)
+
+	_, err := LoadRunStory(storyPath)
+
+	stepErr := requireErrorNamesStep(t, err, 1)
+	require.Equal(t, "action 1: download has no path", stepErr.Problem)
+}
+
+func launchWithoutProgramFailsNamingStep(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+steps:
+  - do: [{launch: {arguments: [list.txt]}}, {shot: {window: Notepad}}]
+    caption: Sam opens the list.
+`)
+
+	_, err := LoadRunStory(storyPath)
+
+	stepErr := requireErrorNamesStep(t, err, 1)
+	require.Equal(t, "action 1: launch has no program", stepErr.Problem)
 }
 
 func useRunsNamedActionsWithValuesFilledIn(t *testing.T) {
@@ -432,4 +482,35 @@ open-menu:
 
 	stepErr := requireErrorNamesStep(t, err, 1)
 	require.Equal(t, `action 1: use "open-editor": it uses "open-menu", and a named action cannot use another`, stepErr.Problem)
+}
+
+func typeWithTextAndFromFailsNamingStep(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+shell: [sh, -c]
+drivers: {app: [driver]}
+steps:
+  - do: [{type: {window: App, id: code, text: "123456", from: ./totp.ps1}}, {shot: {window: App}}]
+    caption: Sam types the code.
+`)
+
+	_, err := LoadRunStory(storyPath)
+
+	stepErr := requireErrorNamesStep(t, err, 1)
+	require.Equal(t, `action 1: type into window "App" sets text "123456" and from "./totp.ps1", set exactly one`, stepErr.Problem)
+}
+
+func typeWithNeitherTextNorFromFailsNamingStep(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+steps:
+  - do: [{type: {window: App, id: code}}, {shot: {window: App}}]
+    caption: Sam types the code.
+`)
+
+	_, err := LoadRunStory(storyPath)
+
+	stepErr := requireErrorNamesStep(t, err, 1)
+	require.Equal(t, `action 1: type into window "App" sets text "" and from "", set exactly one`, stepErr.Problem)
 }

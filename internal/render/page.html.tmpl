@@ -5,98 +5,182 @@
 <title>{{.Title}}</title>
 <style>
   :root {
-    --ink: #1d2433; --muted: #5b6475; --line: #e3e6ec; --card: #ffffff; --page: #f4f6f9; --accent: #2f6fed;
+    --page: #fff; --ink: #0b1220; --lead: #1e293b; --muted: #64748b; --line: #e2e8f0;
+    --indigo: #4f46e5; --accent: var(--indigo); --accent-soft: #eef2ff; --accent-line: #e0e7ff;
+    --panel: #f8fafc; --chrome: #f1f5f9; --frame: #fff; --frame-line: rgba(15, 23, 42, .1);
+    --addr: #fff; --addr-ink: #475569; --chip: var(--chrome);
+    --log: #0f172a; --log-bar: #1e293b; --log-tab: var(--log); --log-line: #334155; --log-rule: #1e293b;
+    --log-ink: #e2e8f0; --log-tab-ink: #cbd5e1; --log-muted: #94a3b8;
+    --deep: 0 1px 2px rgba(15, 23, 42, .06), 0 12px 24px -6px rgba(15, 23, 42, .14),
+      0 32px 64px -16px rgba(15, 23, 42, .28);
+  }
+  /* screen only, so the PDF, which prints with print media, always takes the light set. */
+  @media screen and (prefers-color-scheme: dark) {
+    :root {
+      --page: #0d1117; --ink: #e6edf3; --lead: #e6edf3; --muted: #9da7b3; --line: #30363d;
+      --accent: #a5b4fc; --accent-soft: #161b22; --accent-line: #30363d;
+      --panel: #161b22; --chrome: #21262d; --frame: #161b22; --frame-line: #30363d;
+      --addr: #161b22; --addr-ink: #e6edf3; --chip: rgba(110, 118, 129, .4);
+      --log: #161b22; --log-bar: #161b22; --log-tab: #21262d; --log-line: #30363d; --log-rule: #21262d;
+      --log-ink: #e6edf3; --log-tab-ink: #e6edf3; --log-muted: #9da7b3;
+      --deep: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 24px -6px rgba(0, 0, 0, .45), 0 32px 64px -16px rgba(0, 0, 0, .6);
+    }
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--page); color: var(--ink);
-    font: 16px/1.55 "Segoe UI", system-ui, sans-serif;
+    font: 16px/1.6 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased;
   }
-  header { background: #151a2d; color: #fff; padding: 40px 24px 32px; }
-  header .wrap, main { max-width: 1040px; margin: 0 auto; }
-  header h1 { margin: 0; font-size: 30px; }
-  main { padding: 24px; }
-  .summary-box { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px;
-    margin: 0 0 24px; font-size: 15px; }
-  .summary-box h3 { margin: 0 0 6px; font-size: 18px; }
-  .summary-box p { margin: 0 0 10px; }
-  .summary-box p:last-child { margin-bottom: 0; }
-  nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 32px; }
-  nav a { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px;
-    color: var(--accent); text-decoration: none; font-size: 14px; }
-  section.story { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px 28px;
-    margin-bottom: 28px; }
-  section.story h2 { margin: 0 0 4px; font-size: 22px; }
-  .who { color: var(--muted); margin: 0 0 16px; }
-  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-  figure { margin: 0; }
-  figure img { width: 100%; max-width: 300px; display: block; border-radius: 10px;
-    box-shadow: 0 2px 10px rgba(20, 30, 60, .18); }
-  figcaption { margin-top: 8px; font-size: 14px; color: var(--muted); }
-  figcaption b { color: var(--ink); }
-  .under { margin-top: 18px; padding: 12px 16px; background: #f5f7fb; border-left: 4px solid var(--accent);
-    border-radius: 6px; font-size: 15px; }
-  .under b { display: block; margin-bottom: 2px; }
-  code { background: #eef1f6; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
-  .term { max-width: 300px; border-radius: 10px; overflow: hidden; background: #151a2d; color: #d6dbe8;
-    box-shadow: 0 2px 10px rgba(20, 30, 60, .18); }
-  .term .bar { background: #252c45; padding: 6px 10px; font-size: 12px; color: #c3c9d8; }
-  .term ol { list-style: none; margin: 0; padding: 8px 10px 10px; font: 12px/1.5 Consolas, monospace; }
-  .term li { padding: 3px 0; border-bottom: 1px solid #252c45; overflow-wrap: anywhere; }
+  .wrap, main { max-width: 1100px; margin: 0 auto; padding: 0 22px; }
+  header { padding: 72px 0 32px; }
+  header .wrap::before { content: ""; display: block; width: 72px; height: 6px; border-radius: 3px;
+    background: var(--accent); margin-bottom: 26px; }
+  header h1 { margin: 0 0 22px; max-width: 900px; font-size: 56px; line-height: 1.05; font-weight: 800;
+    letter-spacing: -.035em; }
+  header h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent); }
+  .summary { max-width: 860px; }
+  .summary p { margin: 0 0 12px; font-size: 21px; line-height: 1.55; color: var(--lead); letter-spacing: -.011em; }
+  .tested { max-width: 860px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .tested p { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+  nav a { padding: 7px 14px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none;
+    color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  main { padding-bottom: 72px; }
+  details.story { position: relative; padding-top: 40px; border-top: 1px solid var(--line); margin-top: 56px; }
+  details.story:first-child { padding-top: 0; border-top: 0; margin-top: 0; }
+  /* A link to a story points at this mark inside the closed content, so the browser opens the story before it
+     scrolls; open, the mark sits at the top of the story, so the link lands on its title. */
+  .story-mark { position: absolute; top: 0; }
+  summary { display: flex; align-items: center; gap: 24px; list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary > span { flex: 1; min-width: 0; }
+  summary h2 { margin: 0 0 6px; font-size: 34px; line-height: 1.15; font-weight: 800; letter-spacing: -.025em; }
+  summary:hover h2 { color: var(--accent); }
+  .who { display: block; font-size: 17px; color: var(--muted); }
+  .chevron { flex: none; width: 28px; height: 28px; fill: none; stroke: var(--muted); stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+  details[open] .chevron { transform: rotate(180deg); }
+  .story-body { padding-top: 36px; }
+  @media print {
+    details::details-content { content-visibility: visible; display: block; }
+    .chevron { display: none; }
+    .video { display: none; }
+  }
+  /* render.windowShot sizes a shot for these columns, gaps and the 40 px each step keeps for its number. */
+  .steps { display: grid; grid-template-columns: repeat(3, 340px); gap: 48px 18px; }
+  figure { position: relative; margin: 0; padding-left: 40px; min-width: 0; }
+  figure::before { content: ""; position: absolute; left: 15px; top: 40px; bottom: -48px; width: 2px;
+    background: var(--line); }
+  .steps > figure:last-child::before { bottom: 0; }
+  /* The video is not a step, so it sits off the timeline rail. */
+  figure.video { margin-top: 48px; }
+  figure.video::before { content: none; }
+  .video .window { width: 100%; }
+  .video video { display: block; width: 100%; }
+  figure.wide { grid-column: 1 / -1; }
+  figure.span-2 { grid-column: span 2; }
+  figcaption { min-height: 32px; margin: 0 0 20px; padding-top: 3px; font-size: 17.5px; line-height: 1.5;
+    font-weight: 500; letter-spacing: -.008em; }
+  .num { position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; display: grid;
+    place-items: center; background: var(--indigo); color: #fff; font-size: 14px; font-weight: 800;
+    box-shadow: 0 4px 10px rgba(79, 70, 229, .3); }
+  code { font: .86em "Cascadia Mono", Consolas, ui-monospace, monospace; padding: 2px 6px; border-radius: 6px;
+    background: var(--chip); border: 1px solid var(--line); }
+  .browser, .window, .term { border-radius: 12px; overflow: hidden; box-shadow: var(--deep);
+    border: 1px solid var(--frame-line); }
+  .browser, .window { background: var(--frame); }
+  .window { width: fit-content; max-width: 100%; }
+  .browser img, .window img { display: block; max-width: 100%; }
+  .browser img { width: 100%; }
+  .bar { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; font-size: 12.5px;
+    background: var(--chrome); border-bottom: 1px solid var(--line); color: var(--lead); }
+  .bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .browser .bar svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round; }
+  .browser .addr { margin-left: 4px; padding: 4px 14px; border-radius: 999px; font-size: 12px;
+    color: var(--addr-ink); background: var(--addr); border: 1px solid var(--line); }
+  .term { background: var(--log); color: var(--log-ink); border-color: var(--log-line); }
+  .term .bar { align-items: flex-end; padding-right: 14px; background: var(--log-bar); border-bottom: 0;
+    color: var(--log-tab-ink); font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; }
+  .term .bar > span { flex: 0 1 auto; max-width: 75%; height: 30px; padding: 0 16px; line-height: 30px;
+    border-radius: 8px 8px 0 0; background: var(--log-tab); }
+  .term .verbose { align-self: center; margin-left: auto; display: flex; align-items: center; gap: 6px;
+    white-space: nowrap; cursor: pointer;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--log-muted); }
+  .term .verbose input { margin: 0; accent-color: var(--accent); }
+  .term:has(.verbose input:not(:checked)) li.plain { display: none; }
+  .term ol { list-style: none; margin: 0; padding: 12px 16px 14px; font: 12.5px/18px "Cascadia Mono", Consolas, ui-monospace, monospace; }
+  /* About 12 lines of 25 px each, so a long log scrolls inside its card. */
+  .term:has(.verbose input:checked) ol { max-height: 300px; overflow-y: auto; }
+  .term li { padding: 3px 0; border-bottom: 1px solid var(--log-rule); overflow-wrap: anywhere; }
   .term li > span { white-space: pre-wrap; }
-  .term li.timed { display: grid; grid-template-columns: 62px 1fr; }
+  .term li.timed { display: grid; grid-template-columns: max-content 1fr; column-gap: 14px; }
   .term li:last-child { border-bottom: 0; }
-  .term .time { color: #8a93a5; }
+  .term .time { color: var(--log-muted); white-space: nowrap; }
   .term .ok { color: #8fd1a5; }
   .term .failed { color: #f19a9f; }
-  .browser { max-width: 300px; border-radius: 10px; overflow: hidden; background: #fff;
-    box-shadow: 0 2px 10px rgba(20, 30, 60, .18); }
-  .browser .addr { background: #e9ecf2; padding: 6px 10px; font: 12px Consolas, monospace; color: #3a4252; }
-  .browser img { box-shadow: none; border-radius: 0; }
+  .under { margin: 52px 0 0 40px; padding: 24px 28px 26px; border-radius: 12px; background: var(--panel);
+    border: 1px solid var(--line); border-left: 4px solid var(--accent); font-size: 16.5px; line-height: 1.7;
+    color: var(--lead); }
+  .under b, .video b { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 800; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--accent); }
 </style>
 </head>
 <body>
 <header>
-  <div class="wrap"><h1>{{.Title}}</h1></div>
+  <div class="wrap">
+    <h1>{{.Title}}</h1>
+    <div class="summary">
+      <h3>Summary</h3>
+      {{range .Summary}}<p>{{.}}</p>
+      {{end}}
+    </div>
+    <div class="tested">
+      <h3>How it was tested</h3>
+      {{range .Tested}}<p>{{.}}</p>
+      {{end}}
+    </div>
+    <nav>
+      {{range .Stories}}<a href="#{{.Anchor}}">{{.Title}}</a>
+      {{end}}
+    </nav>
+  </div>
 </header>
 <main>
-  <div class="summary-box">
-    <h3>Summary</h3>
-    {{range .Summary}}<p>{{.}}</p>
-    {{end}}
-  </div>
-  <div class="summary-box">
-    <h3>How it was tested</h3>
-    {{range .Tested}}<p>{{.}}</p>
-    {{end}}
-  </div>
-  <nav>
-    {{range .Stories}}<a href="#{{.Anchor}}">{{.Title}}</a>
-    {{end}}
-  </nav>
-  {{range .Stories}}
-  <section class="story" id="{{.Anchor}}">
-    <h2>{{.Title}}</h2>
-    <p class="who">{{.Who}}</p>
+  {{range $index, $_ := .Stories}}
+  <details class="story"{{if eq $index 0}} open{{end}}>
+    <summary><span><h2>{{.Title}}</h2><span class="who">{{.Who}}</span></span>
+      <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <div class="story-body">
+    <span class="story-mark" id="{{.Anchor}}"></span>
     <div class="steps">
-      {{range .Steps}}<figure>
+      {{range .Steps}}<figure{{if eq .Columns 3}} class="wide"{{else if eq .Columns 2}} class="span-2"{{end}}>
+        <figcaption><b class="num">{{.Number}}</b>{{.Caption}}</figcaption>
         {{if .URL}}
-        <div class="browser"><div class="addr">{{.URL}}</div><img src="{{.Image}}" alt=""></div>
+        <div class="browser"><div class="bar">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7.5 3.5 3 8l4.5 4.5"/></svg>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8.5 3.5 13 8l-4.5 4.5"/></svg>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.46-3.54M13 2.5v3h-3"/></svg>
+          <span class="addr">{{.URL}}</span></div><img src="{{.Image}}" alt=""></div>
         {{else if .Image}}
-        <img src="{{.Image}}" alt="">
+        <div class="window"><img src="{{.Image}}" alt=""></div>
         {{else}}
-        <div class="term"><div class="bar">{{.Bar}}</div><ol>
-          {{range .Lines}}<li{{if .Time}} class="timed"{{end}}>
+        <div class="term"><div class="bar"><span>{{.Bar}}</span>
+          {{- if .HasVerboseBox}}<label class="verbose"><input type="checkbox">Verbose</label>{{end}}</div><ol>
+          {{range .Lines}}<li class="{{if .Time}}timed {{end}}{{if not .Mark}}plain{{end}}">
             {{- if .Time}}<span class="time">{{.Time}}</span>{{end}}<span{{with .Mark}} class="{{.}}"{{end}}>{{.Text}}</span>
           </li>{{end}}
         </ol></div>
         {{end}}
-        <figcaption><b>{{.Number}}.</b> {{.Caption}}</figcaption>
       </figure>
       {{end}}
     </div>
+    {{if .Video}}<figure class="video"><b>Video</b><div class="window">
+      <video src="{{.Video}}" controls muted playsinline preload="metadata"></video></div></figure>{{end}}
     {{if .Under}}<div class="under"><b>Underneath</b>{{.Under}}</div>{{end}}
-  </section>
+    </div>
+  </details>
   {{end}}
 </main>
 </body>

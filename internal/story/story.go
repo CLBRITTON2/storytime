@@ -14,6 +14,7 @@ type Audience string
 
 const (
 	Engineer Audience = "engineer"
+	Guide    Audience = "guide"
 	Overview Audience = "overview"
 )
 
@@ -56,6 +57,8 @@ type Story struct {
 	Who    string `yaml:"who"`
 	Steps  []Step `yaml:"steps"`
 	Under  *Under `yaml:"under,omitempty"`
+	// Video is the video of the whole run, relative to the story file until LoadPage makes it absolute.
+	Video string `yaml:"video,omitempty"`
 }
 
 type Step struct {
@@ -64,6 +67,8 @@ type Step struct {
 	// Browser is a shot of a web page, drawn inside a browser frame that shows URL. Relative like Shot.
 	Browser string `yaml:"browser,omitempty"`
 	URL     string `yaml:"url,omitempty"`
+	// Window is what the run story's shot named the window by, a part of its title. The page does not show it.
+	Window string `yaml:"window,omitempty"`
 	// Log is the name of the log the lines come from, shown in the bar of the log card.
 	Log      string    `yaml:"log,omitempty"`
 	Lines    []LogLine `yaml:"lines,omitempty"`
@@ -132,6 +137,12 @@ func loadStory(storyPath string) (Story, error) {
 	if loaded.Anchor == "" {
 		loaded.Anchor = AnchorOf(storyPath)
 	}
+	if loaded.Video != "" {
+		loaded.Video, err = readablePath(storyPath, "video", loaded.Video)
+		if err != nil {
+			return Story{}, fmt.Errorf("%s: %w", storyPath, err)
+		}
+	}
 	for index := range loaded.Steps {
 		step := &loaded.Steps[index]
 		if problem := stepProblem(*step); problem != "" {
@@ -139,9 +150,9 @@ func loadStory(storyPath string) (Story, error) {
 		}
 		switch step.Kind() {
 		case ShotStep:
-			step.Shot, err = imagePath(storyPath, step.Kind(), step.Shot)
+			step.Shot, err = readablePath(storyPath, string(step.Kind()), step.Shot)
 		case BrowserStep:
-			step.Browser, err = imagePath(storyPath, step.Kind(), step.Browser)
+			step.Browser, err = readablePath(storyPath, string(step.Kind()), step.Browser)
 		}
 		if err != nil {
 			return Story{}, &StepError{StoryPath: storyPath, StepNumber: index + 1, Problem: err.Error()}
@@ -154,10 +165,11 @@ func AnchorOf(storyPath string) string {
 	return strings.TrimSuffix(filepath.Base(storyPath), filepath.Ext(storyPath))
 }
 
-func imagePath(storyPath string, kind StepKind, relativePath string) (string, error) {
+// readablePath names the file by field, the story file's field that holds relativePath, in its error.
+func readablePath(storyPath string, field string, relativePath string) (string, error) {
 	absolutePath := filepath.Join(filepath.Dir(storyPath), relativePath)
 	if _, err := os.Stat(absolutePath); err != nil {
-		return "", fmt.Errorf("%s %q cannot be read: %w", kind, relativePath, err)
+		return "", fmt.Errorf("%s %q cannot be read: %w", field, relativePath, err)
 	}
 	return absolutePath, nil
 }
@@ -195,6 +207,9 @@ func stepProblem(step Step) string {
 	if step.Kind() != BrowserStep && step.URL != "" {
 		return fmt.Sprintf("url %q is only for a browser step", step.URL)
 	}
+	if step.Kind() != ShotStep && step.Window != "" {
+		return fmt.Sprintf("window %q is only for a shot step", step.Window)
+	}
 	for _, line := range step.Lines {
 		if line.Mark != Unmarked && line.Mark != MarkOK && line.Mark != MarkFailed {
 			return fmt.Sprintf("log line %q has mark %q, a mark is %s or %s", line.Text, line.Mark, MarkOK, MarkFailed)
@@ -204,8 +219,8 @@ func stepProblem(step Step) string {
 }
 
 func audienceProblem(audience Audience) string {
-	if audience != "" && audience != Engineer && audience != Overview {
-		return fmt.Sprintf("audience %q is not %s or %s", audience, Engineer, Overview)
+	if audience != "" && audience != Engineer && audience != Guide && audience != Overview {
+		return fmt.Sprintf("audience %q is not %s, %s or %s", audience, Engineer, Guide, Overview)
 	}
 	return ""
 }
@@ -252,14 +267,21 @@ func captionSentences(caption string) int {
 	return sentences
 }
 
+// A step marked guide also shows on the engineer page.
 func (s Story) ForAudience(audience Audience) Story {
-	shown := Story{Anchor: s.Anchor, Title: s.Title, Who: s.Who}
+	shown := Story{Anchor: s.Anchor, Title: s.Title, Who: s.Who, Video: s.Video}
 	for _, step := range s.Steps {
-		if step.Audience != "" && step.Audience != audience {
+		markedGuide := step.Audience == Guide
+		markedForAnother := step.Audience != "" && step.Audience != audience
+		shownToEngineers := markedGuide && audience == Engineer
+		if markedForAnother && !shownToEngineers {
 			continue
 		}
 		isImage := step.Kind() == ShotStep || step.Kind() == BrowserStep
 		if audience == Overview && !isImage {
+			continue
+		}
+		if audience == Guide && !isImage && !markedGuide {
 			continue
 		}
 		shown.Steps = append(shown.Steps, step)

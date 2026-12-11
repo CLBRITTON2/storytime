@@ -12,6 +12,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/CLBRITTON2/storytime/internal/browser"
 	"github.com/CLBRITTON2/storytime/internal/story"
 )
 
@@ -19,9 +20,8 @@ import (
 // does not load is shot too, as the browser's error page. The browser connects directly, never through the Windows
 // proxy, which an app under test may point at a proxy that refuses the browser.
 func visitPage(visit story.PageVisit, shotPath string) (string, error) {
-	allocatorOptions := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(int(visit.Width), int(visit.Height)),
-		chromedp.Flag("no-proxy-server", true))
-	allocatorContext, cancelAllocator := chromedp.NewExecAllocator(context.Background(), allocatorOptions...)
+	allocatorContext, cancelAllocator := browser.NewAllocator([]chromedp.ExecAllocatorOption{
+		chromedp.WindowSize(int(visit.Width), int(visit.Height)), chromedp.Flag("no-proxy-server", true)})
 	defer cancelAllocator()
 	browserContext, cancelBrowser := chromedp.NewContext(allocatorContext)
 	defer cancelBrowser()
@@ -69,8 +69,9 @@ func logSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
-// readLogLines reads the file from its beginning when it is now shorter than start, since the app then replaced it.
-func readLogLines(excerpt story.LogExcerpt, path string, start int64) ([]story.LogLine, error) {
+// ReadLogLines returns every whole line written after start. It reads the file from its beginning when it is now
+// shorter than start, since the app then replaced it.
+func ReadLogLines(excerpt story.LogExcerpt, path string, start int64) ([]story.LogLine, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -103,16 +104,14 @@ func readLogLines(excerpt story.LogExcerpt, path string, start int64) ([]story.L
 	var lines []story.LogLine
 	for _, text := range strings.Split(string(written[:lastNewline]), "\n") {
 		text = strings.TrimRight(text, "\r")
-		groups := match.FindStringSubmatch(text)
-		if groups == nil {
-			continue
-		}
 		line := story.LogLine{Text: text}
-		if timeGroup >= 0 {
-			line.Time = groups[timeGroup]
-		}
-		if textGroup >= 0 {
-			line.Text = groups[textGroup]
+		if groups := match.FindStringSubmatch(text); groups != nil {
+			if timeGroup >= 0 {
+				line.Time = groups[timeGroup]
+			}
+			if textGroup >= 0 {
+				line.Text = groups[textGroup]
+			}
 		}
 		if excerpt.OK != "" && regexp.MustCompile(excerpt.OK).MatchString(text) {
 			line.Mark = story.MarkOK
