@@ -232,15 +232,14 @@ func runFakeDriver(pageURL string, videoFolder string) int {
 	return 0
 }
 
-// recordTestPattern records ffmpeg's 10 s test pattern to file, started now.
+// recordTestPattern sets Start after the encode, as a real driver's recording starts before it reads a request.
 func recordTestPattern(file string) (*Recording, error) {
-	recording := &Recording{File: file, Start: time.Now().UnixMilli()}
 	ffmpegOutput, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
 		"-i", "testsrc=size=320x240:rate=25:duration=10", "-y", file).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("record the test pattern to %s: %w: %s", file, err, ffmpegOutput)
 	}
-	return recording, nil
+	return &Recording{File: file, Start: time.Now().UnixMilli()}, nil
 }
 
 func TestRun(t *testing.T) {

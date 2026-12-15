@@ -515,7 +515,8 @@ public sealed class DriverProcessTests : IDisposable
         panel.Children.Add(_note);
         panel.Children.Add(_fruit);
         panel.Children.Add(drifting);
-        _window = new Window { Title = _title, ShowInTaskbar = false, Width = 300, Height = 200, Content = panel };
+        // Shown activated from a process that cannot take the foreground, the window misses the driver's real mouse click.
+        _window = new Window { Title = _title, ShowInTaskbar = false, ShowActivated = false, Width = 300, Height = 200, Content = panel };
         _window.ContentRendered += (_, _) => _shown.Set();
         _window.Closed += (_, _) => _window.Dispatcher.InvokeShutdown();
         _window.Show();
