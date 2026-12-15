@@ -105,7 +105,7 @@ public sealed class DriverProcessTests : IDisposable
         }
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void LaunchStartsTheProgramInTheDriversFolder()
     {
         DriverReply reply = Send(1, "launch", new { program = "cmd.exe", arguments = new[] { "/c", "echo launched> launched.txt" } });
@@ -120,7 +120,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Equal("launched", File.ReadAllText(launchedPath).Trim());
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void LaunchStartsARelativeProgramFromTheDriversFolder()
     {
         Directory.CreateDirectory(Path.Combine(_shotFolder, "sub"));
@@ -138,7 +138,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Equal("relative", File.ReadAllText(relativePath).Trim());
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ClickOnALinkThatOpensAModalWindowRepliesWhileTheWindowIsOpen()
     {
         DriverReply click = Send(1, "click", new { window = _title, id = "", name = "Open dialog" });
@@ -148,7 +148,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.True(shot.Ok, shot.Error);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void TypeIntoTheFileNameOfAFileDialogOpensThatFile()
     {
         string file = Path.Combine(_shotFolder, "picked.jwt");
@@ -163,7 +163,7 @@ public sealed class DriverProcessTests : IDisposable
             $"the file dialog did not open '{file}' within 5 s");
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ClickInvokesTheButton()
     {
         DriverReply reply = Send(1, "click", new { window = _title, id = "", name = "Count" });
@@ -172,7 +172,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Equal(1, _window!.Dispatcher.Invoke(() => _clicks));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void TypeSetsTheTextBoxText()
     {
         DriverReply reply = Send(1, "type", new { window = _title, id = "Note", name = "", text = "Apples" });
@@ -181,7 +181,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Equal("Apples", _window!.Dispatcher.Invoke(() => _typed));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void WindowTextHoldsTheTextBoxText()
     {
         DriverReply type = Send(1, "type", new { window = _title, id = "Note", name = "", text = "Apples" });
@@ -193,7 +193,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Contains("Apples", reply.Text);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void PickWithNoControlSelectsTheItemInTheComboBoxListingIt()
     {
         DriverReply reply = Send(1, "pick", new { window = _title, id = "", name = "", item = "Pears" });
@@ -202,7 +202,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Equal("Pears", _window!.Dispatcher.Invoke(() => _picked));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ShotSavesTheWindowAndReturnsItsText()
     {
         string path = Path.Combine(_shotFolder, "whole.png");
@@ -221,7 +221,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.True(colors.Count > 1, $"the {saved.Width}x{saved.Height} shot is one colour across its upper part");
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ShotWithACropSavesThatArea()
     {
         string wholePath = Path.Combine(_shotFolder, "whole.png");
@@ -263,7 +263,7 @@ public sealed class DriverProcessTests : IDisposable
         return true;
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ShotWithACropOutsideTheWindowFails()
     {
         string path = Path.Combine(_shotFolder, "outside.png");
@@ -275,7 +275,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ShotWithAMarkFailsSinceOnlyAWebShotTakesIt()
     {
         string path = Path.Combine(_shotFolder, "marked.png");
@@ -287,7 +287,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ShotWithAHeightFailsSinceOnlyAWebShotTakesIt()
     {
         string path = Path.Combine(_shotFolder, "window-height.png");
@@ -299,7 +299,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ShotWithRestFalseCapturesAWindowThatNeverRestsWithoutTheRestWait()
     {
         string tickingTitle = $"{_title} ticking";
@@ -334,7 +334,7 @@ public sealed class DriverProcessTests : IDisposable
             $"the shot with no rest took {restedTook.TotalMilliseconds} ms, under the 5 s rest wait of a window that never rests");
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ClickOnAMissingControlFailsNamingTheWindowAndTheControl()
     {
         DriverReply reply = Send(4, "click", new { window = _title, id = "NoSuchControl", name = "" });
@@ -345,7 +345,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Contains("AutomationId 'NoSuchControl'", reply.Error);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ControlsListsTheControlsOfTheKind()
     {
         DriverReply reply = Send(1, "controls", new { window = _title, name = "", kind = "edit" });
@@ -354,7 +354,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Equal("Edit id=\"Note\" name=\"\"", reply.Text);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void ControlsWithNoFilterFails()
     {
         DriverReply reply = Send(1, "controls", new { window = _title, name = "", kind = "" });
@@ -363,7 +363,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Contains("needs a name or a kind", reply.Error);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void CloseOpenedWindowsClosesOnlyTheWindowsOpenedAfterTheDriverStarted()
     {
         string laterTitle = $"{_title} later";
@@ -386,7 +386,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.True(_window.Dispatcher.Invoke(() => _window.IsVisible));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void UnknownActionFails()
     {
         DriverReply reply = Send(2, "wave", new { window = _title });
@@ -395,7 +395,7 @@ public sealed class DriverProcessTests : IDisposable
         Assert.Contains("wave", reply.Error);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void RecordedActionsArePacedAsAPersonWould()
     {
         string videoFolder = Directory.CreateTempSubdirectory("storytime-driver-video-").FullName;
@@ -442,7 +442,7 @@ public sealed class DriverProcessTests : IDisposable
         Directory.Delete(videoFolder, true);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void RecordedPickFailsWhenTheDropDownNeverKeepsStill()
     {
         string videoFolder = Directory.CreateTempSubdirectory("storytime-driver-video-").FullName;

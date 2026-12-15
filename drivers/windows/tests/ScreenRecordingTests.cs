@@ -23,7 +23,7 @@ public class ScreenRecordingTests
         Assert.Null(ScreenRecording.FirstFrameMilliseconds("Input #0, gdigrab, from 'desktop':"));
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void DriverWithVideoNamesTheScreenRecordingOfItsAction()
     {
         string folder = Directory.CreateTempSubdirectory("storytime-driver-video-").FullName;
@@ -45,7 +45,7 @@ public class ScreenRecordingTests
         Directory.Delete(folder, true);
     }
 
-    [Fact]
+    [SkipOutsideScreenSessionFact]
     public void StopAfterFfmpegExitedRaisesItsExitCode()
     {
         string folder = Directory.CreateTempSubdirectory("storytime-recording-").FullName;
