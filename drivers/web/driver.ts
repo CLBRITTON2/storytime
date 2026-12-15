@@ -729,8 +729,15 @@ async function startSession(commandLine: string[], profile: string): Promise<Dri
   const windowOptions = { viewport: null, baseURL: baseURL, headless: false, chromiumSandbox: true };
   const context = await launchContext(values.browser, windowOptions, profile);
   const firstPage = context.pages()[0];
-  const area = await placeWindow(firstPage);
-  const screen = await recordScreen(area, join(values.video, `web-${process.pid}.mkv`));
+  let screen: Omit<RecordedWindow, "shownPage" | "cursorAt">;
+  try {
+    const area = await placeWindow(firstPage);
+    screen = await recordScreen(area, join(values.video, `web-${process.pid}.mkv`));
+  } catch (error) {
+    // A browser left open holds its profile's lockfile, so the profile cannot be removed.
+    await context.close();
+    throw error;
+  }
   const recorded = { ...screen, shownPage: firstPage, cursorAt: { x: viewport.width / 2, y: viewport.height / 2 } };
   // A page that loads in a recorded window gets the cursor where it was on the page before. A page that navigates
   // again while the cursor is drawn loses it to the next load, so that failure is only noted on stderr.

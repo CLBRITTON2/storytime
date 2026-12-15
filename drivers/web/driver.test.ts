@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
@@ -151,6 +151,33 @@ test("driver with --video records its 1280 by 800 page from before its first act
   assert.ok(open.video.start <= opened, `${open.video.start}`);
   const probe = spawnSync("ffmpeg", ["-hide_banner", "-i", open.video.file], { encoding: "utf8" });
   assert.ok(probe.stderr.includes(", 1280x800"), probe.stderr);
+});
+
+function webDriverProfiles(): string[] {
+  return readdirSync(tmpdir()).filter((name) => name.startsWith("storytime-web-") && !name.startsWith("storytime-web-driver-"));
+}
+
+test("driver with --video that cannot start ffmpeg removes its browser profile", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video places its 1280 by 800 page on the screen, and only the console session has a screen that holds it");
+    return;
+  }
+  const profilesBefore = webDriverProfiles();
+  const path = process.env.PATH;
+  let recordingDriver: DriverProcess;
+  try {
+    process.env.PATH = (path ?? "").split(";").filter((folder) => !existsSync(join(folder, "ffmpeg.exe"))).join(";");
+    recordingDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+  } finally {
+    process.env.PATH = path;
+  }
+
+  const open = await sendTo(recordingDriver, 1, "open", { url: pageURL });
+  const exitCode = await stopDriver(recordingDriver);
+
+  assert.ok(open.error.includes("--video starts ffmpeg from the PATH"), open.error);
+  assert.notEqual(exitCode, 0);
+  assert.deepEqual(webDriverProfiles(), profilesBefore);
 });
 
 test("shot in a recorded window hides the cursor that moved to the clicked control", async (context) => {
