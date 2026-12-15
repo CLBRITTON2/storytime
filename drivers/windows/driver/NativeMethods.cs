@@ -34,6 +34,28 @@ internal static class NativeMethods
         public int State;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RmUniqueProcess
+    {
+        public int ProcessId;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct RmProcessInfo
+    {
+        public RmUniqueProcess Process;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string AppName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string ServiceShortName;
+        public int ApplicationType;
+        public uint AppStatus;
+        public uint TSSessionId;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool Restartable;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
 
@@ -85,6 +107,20 @@ internal static class NativeMethods
 
     [DllImport("wtsapi32.dll")]
     public static extern void WTSFreeMemory(IntPtr memory);
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    public static extern int RmStartSession(out uint session, int flags, StringBuilder sessionKey);
+
+    [DllImport("rstrtmgr.dll")]
+    public static extern int RmEndSession(uint session);
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    public static extern int RmRegisterResources(uint session, uint fileCount, string[] files, uint applicationCount,
+        IntPtr applications, uint serviceCount, string[]? services);
+
+    [DllImport("rstrtmgr.dll")]
+    public static extern int RmGetList(uint session, out uint needed, ref uint count,
+        [In, Out] RmProcessInfo[]? processes, out uint rebootReasons);
 
     [DllImport("d3d11.dll", ExactSpelling = true)]
     public static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);

@@ -56,10 +56,11 @@ internal static class DriverProgram
                         remote = null;
                         previous?.Dispose();
                         string user = Protocol.Arguments<ConsoleUser>(request).User;
+                        int previousScreenSession = ConsoleSessions.ScreenSession;
                         ConsoleSessions.MoveSessionToConsole(user);
                         if (ConsoleSessions.SessionOf(user) != ConsoleSessions.OwnSession)
                         {
-                            remote = RemoteDriver.Start(user, options.VideoFolder);
+                            remote = RemoteDriver.Start(user, options.VideoFolder, previousScreenSession);
                         }
                         captured = new Captured([], "", "");
                     }

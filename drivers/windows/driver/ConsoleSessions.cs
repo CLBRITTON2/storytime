@@ -45,14 +45,16 @@ internal static class ConsoleSessions
             for (int index = 0; index < count; index++)
             {
                 NativeMethods.WtsSessionInfo session = Marshal.PtrToStructure<NativeMethods.WtsSessionInfo>(sessions + index * size);
-                if (!NativeMethods.WTSQuerySessionInformation(IntPtr.Zero, session.SessionId, NativeMethods.WtsUserName, out IntPtr name, out _))
+                string sessionUser;
+                try
                 {
-                    unread = new Win32Exception(Marshal.GetLastWin32Error(),
-                        $"WTSQuerySessionInformation failed for the user name of session {session.SessionId}");
+                    sessionUser = SessionUser(session.SessionId);
+                }
+                catch (Win32Exception readError)
+                {
+                    unread = readError;
                     continue;
                 }
-                string? sessionUser = Marshal.PtrToStringUni(name);
-                NativeMethods.WTSFreeMemory(name);
                 if (string.Equals(sessionUser, user, StringComparison.OrdinalIgnoreCase))
                 {
                     return session.SessionId;
@@ -68,6 +70,18 @@ internal static class ConsoleSessions
             throw unread;
         }
         return null;
+    }
+
+    /// <summary>Empty for a session no user signed in to, such as session 0.</summary>
+    public static string SessionUser(int sessionId)
+    {
+        if (!NativeMethods.WTSQuerySessionInformation(IntPtr.Zero, sessionId, NativeMethods.WtsUserName, out IntPtr name, out _))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"WTSQuerySessionInformation failed for the user name of session {sessionId}");
+        }
+        string sessionUser = Marshal.PtrToStringUni(name) ?? "";
+        NativeMethods.WTSFreeMemory(name);
+        return sessionUser;
     }
 
     /// <summary>
@@ -177,7 +191,7 @@ internal sealed class RemoteDriver : IDisposable
     /// A videoFolder that is not empty makes the driver record the screen to the shared folder, and moves the recording
     /// there once that driver ended.
     /// </summary>
-    public static RemoteDriver Start(string user, string videoFolder)
+    public static RemoteDriver Start(string user, string videoFolder, int previousScreenSession)
     {
         if (!Directory.Exists(ConsoleSessions.SharedFolder))
         {
@@ -199,7 +213,7 @@ internal sealed class RemoteDriver : IDisposable
         }
         string driverPath = Environment.ProcessPath ?? throw new InvalidOperationException("the driver's own path is unknown");
         string copiedDriver = Path.Combine(ConsoleSessions.SharedFolder, Path.GetFileName(driverPath));
-        File.Copy(driverPath, copiedDriver, true);
+        LockedFiles.CopyWhenUnlocked(driverPath, copiedDriver, previousScreenSession, LockedFiles.UnlockTimeout);
         string pipeName = $"storytime-{Environment.ProcessId}-{user}";
         string taskName = $"storytime-driver-{Environment.ProcessId}-{user}";
         string arguments = $"--pipe {pipeName}";
@@ -233,7 +247,7 @@ internal sealed class RemoteDriver : IDisposable
                 $"the screen, and the screen's session {ConsoleSessions.ScreenSession} is not {user}'s: sign {user} in on " +
                 "the screen, or start with a console step");
         }
-        return Start(user, videoFolder);
+        return Start(user, videoFolder, ConsoleSessions.ScreenSession);
     }
 
     /// <summary>Its shot goes to the shared folder, and moves from there to the path storytime asked for.</summary>
