@@ -1,27 +1,30 @@
 # storytime
 
-Ask Claude how a feature works. Get a page of real screenshots from your app.
+Ask your AI agent how a feature works. Get a page of real screenshots from your app.
 
 ## Set up
 
-Build it on Windows with Go 1.27, .NET 9 and Node 24, from the clone's root:
+Build it on Windows with Go 1.27, .NET 10 and Node 26, from the clone's root:
 
 ```
 go build -o storytime.exe ./cmd/storytime
 dotnet publish drivers/windows/driver -o drivers/windows/bin
 npm install --prefix drivers/web
-claude mcp add storytime -- <clone>/storytime.exe mcp
 ```
+
+Then add `<clone>/storytime.exe mcp` to your agent as a stdio MCP server. In Claude Code:
+
+    claude mcp add storytime -- <clone>/storytime.exe mcp
 
 ## Use
 
-Ask Claude: "Use storytime to show an engineer merging a change that breaks production, and the on-call engineer spotting it in Grafana and rolling it back."
+Ask your agent: "Use storytime to show an engineer merging a change that breaks production, and the on-call engineer spotting it in Grafana and rolling it back."
 
 ## How it works
 
-1. **Explore.** Claude drives your app through storytime's MCP tools. It lists a window's controls, clicks, types
+1. **Explore.** Your agent drives your app through storytime's MCP tools. It lists a window's controls, clicks, types
    and takes shots, and each action returns the story step it did.
-2. **Write.** Claude saves those steps as a story: a YAML file about one person doing one task, with a caption for
+2. **Write.** It saves those steps as a story: a YAML file about one person doing one task, with a caption for
    each step.
 3. **Run.** `run_story` replays the story from a clean start and takes each step's shot, log or command output. The
    story's setup builds a throwaway environment, and its teardown removes it.

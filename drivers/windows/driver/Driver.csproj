@@ -4,7 +4,7 @@
     <!-- WinExe so the copy started in another user's session opens no console window. Its stdin and stdout still
          work when storytime starts it with pipes. -->
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>driver</AssemblyName>
