@@ -26,8 +26,13 @@ internal static class ConsoleSessions
     /// <summary>The session on the screen, whose desktop UI Automation and window capture reach.</summary>
     public static int ScreenSession => (int)NativeMethods.WTSGetActiveConsoleSessionId();
 
-    /// <summary>A session whose user cannot be read throws only when no other session matches, since it may be user's.</summary>
     public static int SessionOf(string user)
+    {
+        return SignedInSession(user) ?? throw new InvalidOperationException($"{user} is not signed in to any Windows session");
+    }
+
+    /// <summary>A session whose user cannot be read throws only when no other session matches, since it may be user's.</summary>
+    public static int? SignedInSession(string user)
     {
         if (!NativeMethods.WTSEnumerateSessions(IntPtr.Zero, 0, 1, out IntPtr sessions, out int count))
         {
@@ -62,7 +67,7 @@ internal static class ConsoleSessions
         {
             throw unread;
         }
-        throw new InvalidOperationException($"{user} is not signed in to any Windows session");
+        return null;
     }
 
     /// <summary>
@@ -272,7 +277,10 @@ internal sealed class RemoteDriver : IDisposable
         return new Captured([shotPath], remote.Reply.Text, actedThrough) { Video = video };
     }
 
-    /// <summary>When its user signed out, the pipe is broken already and its task has ended.</summary>
+    /// <summary>
+    /// When its user signed out, the pipe is broken already and Windows ended the driver (exit 1073807364), so only a
+    /// non-zero exit while its user is signed in fails the run.
+    /// </summary>
     public void Dispose()
     {
         try
@@ -284,13 +292,13 @@ internal sealed class RemoteDriver : IDisposable
             Console.Error.WriteLine($"closing the pipe to {_user}'s driver: {closeError.Message}");
         }
         int exitCode = ConsoleSessions.WaitTaskEnded(_task, TitledWindows.FindTimeout);
-        if (exitCode != 0)
-        {
-            Console.Error.WriteLine($"the driver in {_user}'s session exited with {exitCode}");
-        }
         if (_sharedVideo.Length > 0)
         {
             File.Move(_sharedVideo, Path.Combine(_videoFolder, Path.GetFileName(_sharedVideo)), true);
+        }
+        if (exitCode != 0 && ConsoleSessions.SignedInSession(_user) is not null)
+        {
+            throw new InvalidOperationException($"the driver in {_user}'s session exited with {exitCode}");
         }
     }
 }

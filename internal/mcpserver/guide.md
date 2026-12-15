@@ -18,7 +18,8 @@
 14. Ask the person only for a real account, a paid service, unreachable hardware or admin approval.
 15. Write the story: who, the setup, the failure if any, the fix, the proof.
 16. Run it with `run_story`. Open every shot. Fix the story until each shot shows what its caption says.
-    For the final run only, `storytime run -video` adds a video of the story; not while writing it.
+    For the final run only, `storytime run -video` adds a video of the story; not while writing it. Run it in the
+    session shown on the screen, since it records the screen.
 17. Render `overview`, `guide` and `engineer` with `render_page`. Open each `page.png` and check it against the
     checklist.
 
@@ -96,6 +97,7 @@ under:
 - download: {window: My App, name: Export, path: export.csv}
 - launch: {program: myapp.exe, arguments: [--safe]}
 - use: {name: open-settings, with: {page: Display}}
+- use: {name: sign-in, with: {user: sam}, video: false}
 ```
 
 - `window`: part of the window or page title. Name enough to tell open pages apart.
@@ -105,6 +107,8 @@ under:
 - A Windows `pick` with no `id` or `name` uses whichever combo box lists `item`.
 - `mark` (web only): names as `click` takes them. Each gets a box around its table row.
 - `height: window` (web only): keeps the shot at 800 px for a page with a very long panel.
+- `rest: false` (Windows only): shoots without waiting for the window to stop changing, for a message that hides itself
+  after a few seconds, so the shot may catch an animation mid-frame.
 - `browse` needs no driver and never uses the Windows proxy.
 - `log` shows the lines written while the step ran. A log-only step reads from the last other step's start.
 - Set `ok` and `failed` to the lines that matter: only marked lines show until Verbose is checked.
@@ -112,6 +116,8 @@ under:
 - `console` moves a signed-in user's session to the screen. No card.
 - `open`, `download` and `launch` make no card. Their relative paths are relative to the story's folder.
 - `use` runs a list from the `actions` file, replacing each `${key}` with its `with` value.
+- `video: false` on a `use` cuts its actions from the video, as a command's time is cut. They still run. Set it on
+  every sign-in.
 - Quote a `${key}` that sits in a flow mapping value.
 
 ```yaml
@@ -126,6 +132,7 @@ open-settings:
 - Windows `id` is the AutomationId; `name` is the control's whole name.
 - A Windows shot shows no menus or drop-down lists: each is a window of its own.
 - The web driver runs headless Edge at 1280x800. A shot shows the whole page, up to 3000 px.
+- With `-video`, the web driver shows Edge at the screen's top left, and it cannot record Firefox.
 - Web `id` is the element's id or `data-testid`.
 - Web `name` is its label, accessible name or placeholder, else its exact visible text.
 - For another browser, append `--browser <Chromium exe>` or `--browser firefox` to its `drivers` line.

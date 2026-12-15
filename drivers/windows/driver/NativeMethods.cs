@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using FlaUI.Core.WindowsAPI;
 
 namespace Storytime.WindowsDriver;
 
@@ -15,6 +16,15 @@ internal static class NativeMethods
     public const int WtsDisconnected = 4;
 
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct WtsSessionInfo
@@ -56,6 +66,13 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern int GetWindowLong(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetWindowRect(IntPtr hwnd, out WindowRect rect);
+
+    // FlaUI's User32.GetCursorInfo does not set the last error.
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetCursorInfo(ref CURSORINFO info);
 
     [DllImport("kernel32.dll")]
     public static extern uint WTSGetActiveConsoleSessionId();

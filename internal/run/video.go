@@ -36,7 +36,8 @@ const actionHold = time.Second
 var videoStreamSize = regexp.MustCompile(`Stream #\d+:\d+.*: Video: .*?, (\d+)x(\d+)`)
 
 // joinVideoParts cuts each part out of its recording and joins them in order into outPath, a VP9 webm the size of the
-// first part's recording. A part from a recording of another size is scaled to fit and padded with black.
+// first part's recording. It holds its last frame for 2 s, so the story's end state shows longer than an action's
+// result. A part from a recording of another size is scaled to fit and padded with black.
 func joinVideoParts(ffmpegPath string, parts []videoPart, outPath string) error {
 	size, err := recordingFrameSize(ffmpegPath, parts[0].Recording.File)
 	if err != nil {
@@ -91,13 +92,14 @@ func joinArguments(parts []videoPart, size frameSize, outPath string) []string {
 		length := part.To.Sub(from)
 		arguments = append(arguments, "-ss", seconds(offset), "-t", seconds(length), "-i", part.Recording.File)
 		filters = append(filters, fmt.Sprintf(
-			"[%d:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p[part%d]",
+			"[%d:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[part%d]",
 			index, size.Width, size.Height, size.Width, size.Height, index))
 		fmt.Fprintf(&joined, "[part%d]", index)
 	}
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=0[video]", joined.String(), len(parts)))
+	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=0,tpad=stop_mode=clone:stop_duration=2[video]",
+		joined.String(), len(parts)))
 	return append(arguments, "-filter_complex", strings.Join(filters, ";"), "-map", "[video]", "-an",
-		"-c:v", "libvpx-vp9", "-crf", "34", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1",
+		"-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1",
 		"-y", outPath)
 }
 

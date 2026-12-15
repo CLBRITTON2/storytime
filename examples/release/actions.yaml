@@ -2,6 +2,10 @@ gitea-sign-in:
   - open: {url: 'http://127.0.0.1:8641/user/login?redirect_to=${page}'}
   - type: {window: Gitea, id: password, from: 'Get-Content .lab/run/${user}.password'}
   - type: {window: Gitea, id: user_name, text: "${user}\n"}
+grafana-sign-in:
+  - open: {url: 'http://127.0.0.1:8643/login'}
+  - type: {window: Grafana, name: Password, from: 'Get-Content .lab/run/${user}.password'}
+  - type: {window: Grafana, name: Email or username, text: "${user}\n"}
 reload-config:
   - command: (Invoke-WebRequest -Method Post http://127.0.0.1:8644/reload).Content
 dashboard-shot:

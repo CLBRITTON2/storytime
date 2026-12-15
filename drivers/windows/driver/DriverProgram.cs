@@ -32,7 +32,8 @@ internal static class DriverProgram
         using StreamReader input = new(Console.OpenStandardInput(), encoding);
         using StreamWriter output = new(Console.OpenStandardOutput(), encoding) { AutoFlush = true };
         using UIA3Automation automation = new();
-        ControlActions actions = new(automation);
+        IActionPacing pacing = options.Pacing();
+        ControlActions actions = new(automation, pacing);
         OpenedWindows opened = new(automation);
         RemoteDriver? remote = null;
         using ScreenRecorder? recorder = options.Recorder();
@@ -51,8 +52,9 @@ internal static class DriverProgram
                     bool screenNotReached = remote is null && ConsoleSessions.OwnSession != ConsoleSessions.ScreenSession;
                     if (request.Action == "console")
                     {
-                        remote?.Dispose();
+                        RemoteDriver? previous = remote;
                         remote = null;
+                        previous?.Dispose();
                         string user = Protocol.Arguments<ConsoleUser>(request).User;
                         ConsoleSessions.MoveSessionToConsole(user);
                         if (ConsoleSessions.SessionOf(user) != ConsoleSessions.OwnSession)
@@ -75,7 +77,7 @@ internal static class DriverProgram
                         if (remote is null)
                         {
                             Recording? video = recorder?.Started();
-                            captured = Act(actions, opened, request) with { Video = video };
+                            captured = Act(actions, opened, pacing, request) with { Video = video };
                         }
                         else
                         {
@@ -110,7 +112,8 @@ internal static class DriverProgram
         // Not disposed: storytime closes the pipe first, and disposing a writer on a closed pipe throws.
         StreamWriter output = new(pipe, encoding, -1, true) { AutoFlush = true };
         using UIA3Automation automation = new();
-        ControlActions actions = new(automation);
+        IActionPacing pacing = options.Pacing();
+        ControlActions actions = new(automation, pacing);
         OpenedWindows opened = new(automation);
         using ScreenRecorder? recorder = options.Recorder();
         for (string? line = input.ReadLine(); line is not null; line = input.ReadLine())
@@ -120,7 +123,7 @@ internal static class DriverProgram
             try
             {
                 Recording? video = recorder?.Started();
-                Captured captured = Act(actions, opened, request);
+                Captured captured = Act(actions, opened, pacing, request);
                 reply = new RemoteReply(new DriverReply(request.Id, true, "", captured.Files, captured.Text, video), captured.ActedThrough);
             }
             catch (Exception actionError)
@@ -131,7 +134,7 @@ internal static class DriverProgram
         }
     }
 
-    private static Captured Act(ControlActions actions, OpenedWindows opened, DriverRequest request)
+    private static Captured Act(ControlActions actions, OpenedWindows opened, IActionPacing pacing, DriverRequest request)
     {
         switch (request.Action)
         {
@@ -153,7 +156,7 @@ internal static class DriverProgram
                     throw new NotSupportedException($"only a web shot takes height, and the shot of window '{shot.Window}' " +
                         "is a Windows shot: take height out of it");
                 }
-                return new Captured([shot.Path], WindowShots.SaveWindowShot(shot, actions), "");
+                return new Captured([shot.Path], WindowShots.SaveWindowShot(shot, actions, pacing), "");
             case "launch":
                 return new Captured([], "", ProgramLaunches.Start(Protocol.Arguments<FolderLaunch>(request)));
             case "window_text":

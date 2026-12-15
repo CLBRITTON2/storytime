@@ -1,9 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Text;
-using System.Text.Json;
-using System.Threading;
+using System.Linq;
 using Xunit;
 
 namespace Storytime.WindowsDriver.Tests;
@@ -25,55 +24,16 @@ public class ScreenRecordingTests
     }
 
     [Fact]
-    public void ScreenRecordingStartsAtItsFirstFrame()
-    {
-        string folder = Directory.CreateTempSubdirectory("storytime-recording-").FullName;
-        long beforeStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-        ScreenRecording recording = ScreenRecording.Start(folder);
-        long afterStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        Thread.Sleep(500);
-        recording.Dispose();
-
-        Assert.InRange(recording.Recording.Start, beforeStart, afterStart);
-        Assert.True(new FileInfo(recording.Recording.File).Length > 0, recording.Recording.File);
-        Directory.Delete(folder, true);
-    }
-
-    [Fact]
     public void DriverWithVideoNamesTheScreenRecordingOfItsAction()
     {
         string folder = Directory.CreateTempSubdirectory("storytime-driver-video-").FullName;
-        ProcessStartInfo start = new(Path.Combine(AppContext.BaseDirectory, "driver.exe"))
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = Encoding.UTF8,
-            UseShellExecute = false,
-            WorkingDirectory = folder,
-        };
-        start.ArgumentList.Add("--video");
-        start.ArgumentList.Add(folder);
-        using Process driver = Process.Start(start) ?? throw new InvalidOperationException("driver.exe did not start");
+        using Process driver = DriverProcessTests.StartDriver(folder, new[] { "--video", folder });
         long beforeSend = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        driver.StandardInput.WriteLine(JsonSerializer.Serialize(new
-        {
-            id = 1,
-            action = "launch",
-            args = new { program = "cmd.exe", arguments = new[] { "/c", "echo launched> launched.txt" } },
-        }));
-        driver.StandardInput.Flush();
-        string line = driver.StandardOutput.ReadLine() ?? throw new InvalidOperationException("driver.exe closed stdout");
+        object launch = new { program = "cmd.exe", arguments = new[] { "/c", "echo launched> launched.txt" } };
+        DriverReply reply = DriverProcessTests.SendTo(driver, 1, "launch", launch);
         long afterReply = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        DriverReply reply = Protocol.ParseLine<DriverReply>(line);
-        driver.StandardInput.Close();
-        bool exited = driver.WaitForExit(15_000);
-        if (!exited)
-        {
-            driver.Kill();
-        }
+        bool exited = DriverProcessTests.StopDriver(driver, 15_000);
 
         Assert.True(reply.Ok, reply.Error);
         Assert.NotNull(reply.Video);
@@ -81,6 +41,47 @@ public class ScreenRecordingTests
         Assert.InRange(reply.Video.Start, beforeSend, afterReply);
         Assert.True(exited, "driver.exe did not exit within 15 s of its stdin closing");
         Assert.True(new FileInfo(reply.Video.File).Length > 0, reply.Video.File);
+        Assert.Equal("30/1", RecordedFrameRate(reply.Video.File));
         Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public void StopAfterFfmpegExitedRaisesItsExitCode()
+    {
+        string folder = Directory.CreateTempSubdirectory("storytime-recording-").FullName;
+        HashSet<int> ffmpegsBefore = Process.GetProcessesByName("ffmpeg").Select(ffmpeg => ffmpeg.Id).ToHashSet();
+        ScreenRecording recording = ScreenRecording.Start(folder);
+        using Process ffmpeg = Process.GetProcessesByName("ffmpeg").Single(started => !ffmpegsBefore.Contains(started.Id));
+        ffmpeg.Kill();
+        ffmpeg.WaitForExit();
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(recording.Dispose);
+
+        Assert.Contains($"ffmpeg recording {recording.Recording.File} exited -1", error.Message);
+        Directory.Delete(folder, true);
+    }
+
+    private static string RecordedFrameRate(string video)
+    {
+        ProcessStartInfo start = new("ffprobe")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (string argument in new[] { "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+            "-of", "default=noprint_wrappers=1:nokey=1", video })
+        {
+            start.ArgumentList.Add(argument);
+        }
+        using Process probe = Process.Start(start) ?? throw new InvalidOperationException("ffprobe did not start");
+        string rate = probe.StandardOutput.ReadToEnd().Trim();
+        string error = probe.StandardError.ReadToEnd();
+        probe.WaitForExit();
+        if (probe.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"ffprobe of {video} exited {probe.ExitCode}: {error}");
+        }
+        return rate;
     }
 }

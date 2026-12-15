@@ -19,7 +19,7 @@ internal sealed record PickedItem(string Window, string Id, string Name, string 
 internal sealed record Crop(int X, int Y, int Width, int Height);
 
 /// <summary>Height is "window" or empty, as the run story gives it.</summary>
-internal sealed record WindowShot(string Window, Crop? Crop, IReadOnlyList<string>? Mark, string Height, string Path);
+internal sealed record WindowShot(string Window, Crop? Crop, IReadOnlyList<string>? Mark, string Height, bool? Rest, string Path);
 
 internal sealed record ConsoleUser(string User);
 
@@ -76,6 +76,16 @@ internal sealed record DriverOptions(string Pipe, string VideoFolder)
             return null;
         }
         return new ScreenRecorder(VideoFolder);
+    }
+
+    /// <summary>A recording shows each action as a person would do it, so a viewer can follow it.</summary>
+    public IActionPacing Pacing()
+    {
+        if (VideoFolder.Length == 0)
+        {
+            return new InstantPacing();
+        }
+        return new RecordedPacing();
     }
 }
 

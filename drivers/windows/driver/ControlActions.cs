@@ -18,7 +18,7 @@ namespace Storytime.WindowsDriver;
 /// Acts through a control's UI Automation pattern, which needs no foreground and no idle app. Only a control with no
 /// such pattern gets the real mouse and keyboard. Each returns what it acted through, for the run log.
 /// </summary>
-internal sealed class ControlActions(UIA3Automation automation)
+internal sealed class ControlActions(UIA3Automation automation, IActionPacing pacing)
 {
     private static readonly TimeSpan _pollInterval = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan _itemTimeout = TimeSpan.FromSeconds(2);
@@ -32,6 +32,7 @@ internal sealed class ControlActions(UIA3Automation automation)
         bool wpfHyperlink = element.ControlType == ControlType.Hyperlink && element.FrameworkType == FrameworkType.Wpf;
         if (!wpfHyperlink && element.Patterns.Invoke.TryGetPattern(out IInvokePattern? invoke))
         {
+            pacing.MoveCursorTo(element);
             invoke.Invoke();
             Wait.UntilResponsive(hwnd, _responsiveTimeout);
             return "Invoke pattern";
@@ -60,7 +61,8 @@ internal sealed class ControlActions(UIA3Automation automation)
         bool win32Edit = element.ControlType == ControlType.Edit && element.FrameworkType == FrameworkType.Win32;
         if (!win32Edit && element.Patterns.Value.TryGetPattern(out IValuePattern? value) && !value.IsReadOnly.ValueOrDefault)
         {
-            value.SetValue(typed.Text);
+            pacing.MoveCursorTo(element);
+            pacing.SetValue(value, typed.Text);
             Wait.UntilResponsive(hwnd, _responsiveTimeout);
             return "Value pattern";
         }
@@ -94,6 +96,7 @@ internal sealed class ControlActions(UIA3Automation automation)
                 {
                     Keyboard.Type(character);
                 }
+                pacing.PauseAfterKey();
             }
             Wait.UntilResponsive(hwnd, _responsiveTimeout);
         }
@@ -198,6 +201,7 @@ internal sealed class ControlActions(UIA3Automation automation)
         bool hasExpander = combo.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expander);
         if (hasExpander)
         {
+            pacing.MoveCursorTo(combo);
             expander!.Expand();
             expandedThrough = "ExpandCollapse pattern";
         }
@@ -213,9 +217,11 @@ internal sealed class ControlActions(UIA3Automation automation)
             CloseCombo(hwnd, combo, expander, picked.Window);
             return null;
         }
+        pacing.WaitUntilDropDownOpen(combo, item);
         string selectedThrough;
         if (item.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection))
         {
+            pacing.MoveCursorTo(item);
             selection.Select();
             CloseCombo(hwnd, combo, expander, picked.Window);
             selectedThrough = "SelectionItem pattern";
@@ -229,7 +235,7 @@ internal sealed class ControlActions(UIA3Automation automation)
         return $"{expandedThrough}, {selectedThrough}";
     }
 
-    private static void CloseCombo(IntPtr hwnd, AutomationElement combo, IExpandCollapsePattern? expander, string window)
+    private void CloseCombo(IntPtr hwnd, AutomationElement combo, IExpandCollapsePattern? expander, string window)
     {
         if (expander is not null)
         {
@@ -284,13 +290,13 @@ internal sealed class ControlActions(UIA3Automation automation)
     /// The cursor stays on the control until the next shot moves it: moved away right after the click, a WPF hyperlink
     /// in an inactive window sometimes did not run its click.
     /// </summary>
-    private static void ClickWithMouse(IntPtr hwnd, AutomationElement element, string window, string described, string whyMouse)
+    private void ClickWithMouse(IntPtr hwnd, AutomationElement element, string window, string described, string whyMouse)
     {
         try
         {
             TitledWindows.BringToForeground(hwnd, window);
-            Rectangle bounds = element.BoundingRectangle;
-            Mouse.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+            pacing.MoveCursorTo(element);
+            Mouse.Click(CenterOf(element.BoundingRectangle));
             Wait.UntilResponsive(hwnd, _responsiveTimeout);
         }
         catch (Exception clickError)
@@ -298,6 +304,11 @@ internal sealed class ControlActions(UIA3Automation automation)
             throw new MissingPatternException($"{described} in window '{window}' {whyMouse}, and the real mouse click " +
                 $"failed: {clickError.Message}", clickError);
         }
+    }
+
+    internal static Point CenterOf(Rectangle bounds)
+    {
+        return new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
     }
 }
 

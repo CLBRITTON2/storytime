@@ -57,17 +57,17 @@ public class ProtocolTests
     [Fact]
     public void ShotRequestWithNullCropGivesNoCrop()
     {
-        string line = """{"id":1,"action":"shot","args":{"window":"Notepad","crop":null,"mark":null,"height":"","path":"out/step-01.png"}}""";
+        string line = """{"id":1,"action":"shot","args":{"window":"Notepad","crop":null,"mark":null,"height":"","rest":null,"path":"out/step-01.png"}}""";
 
         WindowShot shot = Protocol.Arguments<WindowShot>(Protocol.ParseLine<DriverRequest>(line));
 
-        Assert.Equal(new WindowShot("Notepad", null, null, "", "out/step-01.png"), shot);
+        Assert.Equal(new WindowShot("Notepad", null, null, "", null, "out/step-01.png"), shot);
     }
 
     [Fact]
     public void ShotRequestWithCropGivesTheCrop()
     {
-        string line = """{"id":1,"action":"shot","args":{"window":"Notepad","crop":{"x":1,"y":2,"width":30,"height":40},"mark":null,"height":"","path":"a.png"}}""";
+        string line = """{"id":1,"action":"shot","args":{"window":"Notepad","crop":{"x":1,"y":2,"width":30,"height":40},"mark":null,"height":"","rest":null,"path":"a.png"}}""";
 
         WindowShot shot = Protocol.Arguments<WindowShot>(Protocol.ParseLine<DriverRequest>(line));
 
@@ -108,10 +108,10 @@ public class ProtocolTests
     [Fact]
     public void WithArgumentsReplacesOnlyTheArguments()
     {
-        string line = """{"id":6,"action":"shot","args":{"window":"Ziti","crop":null,"mark":null,"height":"","path":"out/step-06.png"}}""";
+        string line = """{"id":6,"action":"shot","args":{"window":"Ziti","crop":null,"mark":null,"height":"","rest":null,"path":"out/step-06.png"}}""";
         DriverRequest request = Protocol.ParseLine<DriverRequest>(line);
 
-        DriverRequest moved = Protocol.WithArguments(request, new WindowShot("Ziti", null, null, "", "shared/shot-6.png"));
+        DriverRequest moved = Protocol.WithArguments(request, new WindowShot("Ziti", null, null, "", null, "shared/shot-6.png"));
 
         Assert.Equal(6, moved.Id);
         Assert.Equal("shot", moved.Action);

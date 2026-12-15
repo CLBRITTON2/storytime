@@ -10,13 +10,13 @@ setup:
 steps:
   - driver: alex
     do:
-      - use: {name: gitea-sign-in, with: {user: alex, page: '%2Falex%2Fcheckout%2Fsrc%2Fbranch%2Fmain%2Fconfig.json'}}
+      - use: {name: gitea-sign-in, with: {user: alex, page: '%2Falex%2Fcheckout%2Fsrc%2Fbranch%2Fmain%2Fconfig.json'}, video: false}
       - shot: {window: config.json}
     expect: '"timeout_ms": 2000'
     caption: Alex signs in to Gitea and opens `config.json` in the `checkout` repo. The service waits 2000 ms for the payment provider.
   - driver: maya
     do:
-      - use: {name: gitea-sign-in, with: {user: maya, page: '%2Falex%2Fcheckout%2F_edit%2Fmain%2Fconfig.json'}}
+      - use: {name: gitea-sign-in, with: {user: maya, page: '%2Falex%2Fcheckout%2F_edit%2Fmain%2Fconfig.json'}, video: false}
       - type: {window: checkout - Gitea, name: Enter file content here, text: "{\n\"timeout_ms\": 20"}
       - shot: {window: checkout - Gitea, height: window}
     expect: '"timeout_ms": 20'

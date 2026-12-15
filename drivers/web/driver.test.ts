@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -116,24 +118,189 @@ test("driver with no --video names no recording", async () => {
   assert.equal(open.video, null);
 });
 
-test("driver with --video names the recording of each page from when it opened", async () => {
+// gdigrab records only the screen of the console session, the one shown on the screen.
+function inConsoleSession(): boolean {
+  const consoleSession =
+    "Add-Type -Name Session -Namespace Win32 -MemberDefinition " +
+    "'[DllImport(\"kernel32.dll\")] public static extern uint WTSGetActiveConsoleSessionId();'; " +
+    "[Win32.Session]::WTSGetActiveConsoleSessionId() -eq (Get-Process -Id $PID).SessionId";
+  const check = spawnSync("powershell", ["-NoProfile", "-Command", consoleSession], { encoding: "utf8" });
+  assert.equal(check.status, 0, check.stderr);
+  return check.stdout.trim() === "True";
+}
+
+test("driver with --video records its 1280 by 800 page from before its first action into one file", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video records the screen, which only the console session has");
+    return;
+  }
   const videoDir = mkdtempSync(join(workDir, "videos-"));
+  const started = Date.now();
   const recordingDriver = startDriver(["--video", videoDir]);
-  const beforeOpen = Date.now();
 
   const open = await sendTo(recordingDriver, 1, "open", { url: pageURL });
+  const opened = Date.now();
   const click = await sendTo(recordingDriver, 2, "click", { window: "Sign up", id: "submit", name: "" });
-  const afterClick = Date.now();
   assert.equal(await stopDriver(recordingDriver), 0);
 
   assert.equal(open.error, "");
   assert.ok(open.video !== null);
   assert.deepEqual(click.video, open.video);
   assert.ok(open.video.file.startsWith(videoDir), open.video.file);
-  assert.ok(open.video.start >= beforeOpen, `${open.video.start}`);
-  assert.ok(open.video.start <= afterClick, `${open.video.start}`);
-  const recorded = readFileSync(open.video.file);
-  assert.ok(recorded.length > 0);
+  assert.ok(open.video.start >= started, `${open.video.start}`);
+  assert.ok(open.video.start <= opened, `${open.video.start}`);
+  const probe = spawnSync("ffmpeg", ["-hide_banner", "-i", open.video.file], { encoding: "utf8" });
+  assert.ok(probe.stderr.includes(", 1280x800"), probe.stderr);
+});
+
+test("shot in a recorded window hides the cursor that moved to the clicked control", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video records the screen, which only the console session has");
+    return;
+  }
+  writeFileSync(
+    join(workDir, "green.html"),
+    `<!doctype html><title>Green - Fixture</title>
+<body style="margin: 0; background: #fff">
+<button style="position: absolute; left: 100px; top: 100px; width: 300px; height: 200px; background: #0f0; border: 0">Go</button>
+</body>`,
+  );
+  const shotPath = join(workDir, "green.png");
+  const recordingDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+
+  await sendTo(recordingDriver, 1, "open", { url: pathToFileURL(join(workDir, "green.html")).href });
+  const click = await sendTo(recordingDriver, 2, "click", { window: "Green", id: "", name: "Go" });
+  const shot = await sendTo(recordingDriver, 3, "shot", { window: "Green", crop: null, mark: null, height: "window", path: shotPath });
+  assert.equal(await stopDriver(recordingDriver), 0);
+
+  assert.equal(click.error, "");
+  assert.equal(shot.error, "");
+  // The cursor's tip is at the button's centre, (250, 200), and its black body below and right of it.
+  assert.equal(pixelColour(shotPath, 255, 212), "0,255,0");
+});
+
+test("open in a recorded window replies once the screen shows the page its requests after load finish", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video records the screen, which only the console session has");
+    return;
+  }
+  // The page turns green when a request it sends after its load event answers, 1 s later.
+  const server = createServer(async (request, response) => {
+    if (request.url === "/data") {
+      await sleep(1000);
+      response.end("ready");
+      return;
+    }
+    response.setHeader("Content-Type", "text/html");
+    response.end(`<!doctype html><title>Late green</title><body style="background: #fff">
+<script>addEventListener("load", async () => { await fetch("/data"); document.body.style.background = "#0f0"; });</script>`);
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  const framePath = join(workDir, "opened-frame.png");
+  const recordingDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+
+  const open = await sendTo(recordingDriver, 1, "open", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/` });
+  const opened = Date.now();
+  // The recording's last frames are lost when the driver stops, so it stops well after the reply's frame.
+  await sleep(1500);
+  assert.equal(await stopDriver(recordingDriver), 0);
+  server.close();
+
+  assert.equal(open.error, "");
+  assert.ok(open.video !== null);
+  const openedSecond = ((opened - open.video.start) / 1000).toFixed(3);
+  const frame = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", openedSecond, "-i", open.video.file,
+    "-frames:v", "1", "-y", framePath], { encoding: "utf8" });
+  assert.equal(frame.status, 0, frame.stderr);
+  // Away from the page's centre, where the drawn cursor starts.
+  assert.equal(pixelColour(framePath, 100, 100), "0,255,0");
+});
+
+test("type in a recorded window presses a key each 60 ms", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video records the screen, which only the console session has");
+    return;
+  }
+  const recordingDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+  await sendTo(recordingDriver, 1, "open", { url: pageURL });
+
+  const typingStarted = Date.now();
+  const typed = await sendTo(recordingDriver, 2, "type", { window: "Sign up", id: "", name: "Full name", text: "Sam Lee Park" });
+  const typingMs = Date.now() - typingStarted;
+  assert.equal(await stopDriver(recordingDriver), 0);
+
+  assert.equal(typed.error, "");
+  assert.ok(typingMs >= 12 * 60, `${typingMs} ms`);
+});
+
+test("type in a recorded window scrolls to a field below the window, not to one that fills half of it", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video records the screen, which only the console session has");
+    return;
+  }
+  writeFileSync(
+    join(workDir, "tall.html"),
+    `<!doctype html><title>Tall - Fixture</title>
+<body style="margin: 0">
+<p id="scrolled">top</p>
+<label for="editor">Editor</label><textarea id="editor" style="display: block; height: 1500px"></textarea>
+<label for="note">Note</label><input id="note">
+<script>addEventListener("scroll", () => { scrolled.textContent = "scrolled"; });</script>
+</body>`,
+  );
+  const recordingDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+  await sendTo(recordingDriver, 1, "open", { url: pathToFileURL(join(workDir, "tall.html")).href });
+
+  const intoEditor = await sendTo(recordingDriver, 2, "type", { window: "Tall", id: "", name: "Editor", text: "a" });
+  const afterEditor = await sendTo(recordingDriver, 3, "window_text", { window: "Tall" });
+  const intoNote = await sendTo(recordingDriver, 4, "type", { window: "Tall", id: "", name: "Note", text: "b" });
+  const afterNote = await sendTo(recordingDriver, 5, "window_text", { window: "Tall" });
+  assert.equal(await stopDriver(recordingDriver), 0);
+
+  assert.equal(intoEditor.error, "");
+  assert.ok(afterEditor.text.includes("top"), afterEditor.text);
+  assert.equal(intoNote.error, "");
+  assert.ok(afterNote.text.includes("scrolled"), afterNote.text);
+});
+
+test("front on a driver with no --video fails", async () => {
+  const front = await send("front", {});
+
+  assert.equal(front.ok, false);
+  assert.equal(front.error, "front puts a recorded window in front, and this driver was started with no --video");
+});
+
+function foregroundWindowTitle(): string {
+  const foreground =
+    "Add-Type -Name Foreground -Namespace Win32 -MemberDefinition " +
+    "'[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); " +
+    "[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] " +
+    "public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int size);'; " +
+    "$title = New-Object System.Text.StringBuilder 512; " +
+    "[void][Win32.Foreground]::GetWindowText([Win32.Foreground]::GetForegroundWindow(), $title, 512); $title.ToString()";
+  const check = spawnSync("powershell", ["-NoProfile", "-Command", foreground], { encoding: "utf8" });
+  assert.equal(check.status, 0, check.stderr);
+  return check.stdout.trim();
+}
+
+test("front puts the recorded window of the driver it goes to over another driver's window", async (context) => {
+  if (!inConsoleSession()) {
+    context.skip("--video records the screen, which only the console session has");
+    return;
+  }
+  writeFileSync(join(workDir, "behind.html"), "<!doctype html><title>Behind - Fixture</title><p>behind</p>");
+  const behindDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+  const coveringDriver = startDriver(["--video", mkdtempSync(join(workDir, "videos-"))]);
+  await sendTo(behindDriver, 1, "open", { url: pathToFileURL(join(workDir, "behind.html")).href });
+  await sendTo(coveringDriver, 1, "open", { url: pageURL });
+
+  const front = await sendTo(behindDriver, 2, "front", {});
+  const title = foregroundWindowTitle();
+  assert.equal(await stopDriver(behindDriver), 0);
+  assert.equal(await stopDriver(coveringDriver), 0);
+
+  assert.equal(front.error, "");
+  assert.ok(title.startsWith("Behind - Fixture"), title);
 });
 
 test("shot with a crop fails", async () => {
@@ -141,6 +308,13 @@ test("shot with a crop fails", async () => {
 
   assert.equal(shot.ok, false);
   assert.equal(shot.error, "the web driver shoots the page's whole visible area and takes no crop");
+});
+
+test("shot with rest fails", async () => {
+  const shot = await send("shot", { window: "Sign up", crop: null, rest: false, path: "unused.png" });
+
+  assert.equal(shot.ok, false);
+  assert.equal(shot.error, "the web driver has no rest wait, so a web shot takes no rest: take rest out of it");
 });
 
 test("pick with no id or name fails", async () => {
@@ -537,6 +711,15 @@ test("firefox takes the shot", async () => {
   assert.equal(run.replies[1].error, "");
   assert.equal(run.replies[1].url, pageURL);
   assert.equal(run.exitCode, 0);
+});
+
+test("firefox with --video fails the run", async () => {
+  const run = await runDriver(["--browser", "firefox", "--video", mkdtempSync(join(workDir, "videos-"))], [
+    { action: "open", args: { url: pageURL } },
+  ]);
+
+  assert.equal(run.replies[0].error, "--video records an Edge or Chrome window, and Firefox has none the driver can place");
+  assert.notEqual(run.exitCode, 0);
 });
 
 test("Edge sends no failed logon of the account", async (context) => {

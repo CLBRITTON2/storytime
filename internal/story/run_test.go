@@ -1,6 +1,7 @@
 package story
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,16 +20,20 @@ func TestLoadRunStory(t *testing.T) {
 	t.Run("pickWithoutItemFailsNamingStep", pickWithoutItemFailsNamingStep)
 	t.Run("cropOfZeroWidthFailsNamingStep", cropOfZeroWidthFailsNamingStep)
 	t.Run("shotHeightOtherThanWindowFailsNamingStep", shotHeightOtherThanWindowFailsNamingStep)
+	t.Run("shotWithRestTrueFailsNamingStep", shotWithRestTrueFailsNamingStep)
 	t.Run("browseWithoutSizeFailsNamingStep", browseWithoutSizeFailsNamingStep)
 	t.Run("logWithoutMatchFailsNamingStep", logWithoutMatchFailsNamingStep)
 	t.Run("invalidLogPatternFailsNamingStep", invalidLogPatternFailsNamingStep)
 	t.Run("unknownAudienceFailsNamingStep", unknownAudienceFailsNamingStep)
 	t.Run("pickWithNeitherIDNorNameLoads", pickWithNeitherIDNorNameLoads)
+	t.Run("shotWithRestFalseSendsRestFalse", shotWithRestFalseSendsRestFalse)
+	t.Run("shotWithoutRestSendsRestNull", shotWithoutRestSendsRestNull)
 	t.Run("consoleWithoutUserFailsNamingStep", consoleWithoutUserFailsNamingStep)
 	t.Run("openWithoutURLFailsNamingStep", openWithoutURLFailsNamingStep)
 	t.Run("downloadWithoutPathFailsNamingStep", downloadWithoutPathFailsNamingStep)
 	t.Run("launchWithoutProgramFailsNamingStep", launchWithoutProgramFailsNamingStep)
 	t.Run("useRunsNamedActionsWithValuesFilledIn", useRunsNamedActionsWithValuesFilledIn)
+	t.Run("useWithVideoFalseLeavesEachOfItsActionsOutOfVideo", useWithVideoFalseLeavesEachOfItsActionsOutOfVideo)
 	t.Run("useFillsPlaceholderWithNumberAsNumber", useFillsPlaceholderWithNumberAsNumber)
 	t.Run("useOfUnknownNameFailsNamingStep", useOfUnknownNameFailsNamingStep)
 	t.Run("useWithAnotherActionFailsNamingStep", useWithAnotherActionFailsNamingStep)
@@ -201,6 +206,21 @@ steps:
 	require.Equal(t, `action 1: shot height is "page", and the one height a shot takes is "window"`, stepErr.Problem)
 }
 
+func shotWithRestTrueFailsNamingStep(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+steps:
+  - do: [{shot: {window: App, rest: true}}]
+    caption: Sam looks.
+`)
+
+	_, err := LoadRunStory(storyPath)
+
+	stepErr := requireErrorNamesStep(t, err, 1)
+	require.Equal(t, `action 1: shot rest is true, and the one rest a shot takes is false`, stepErr.Problem)
+}
+
 func browseWithoutSizeFailsNamingStep(t *testing.T) {
 	storyPath := writeRunStory(t, `title: T
 who: W
@@ -279,6 +299,40 @@ steps:
 	_, err := LoadRunStory(storyPath)
 
 	require.NoError(t, err)
+}
+
+func shotWithRestFalseSendsRestFalse(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+steps:
+  - do: [{shot: {window: App, rest: false}}]
+    caption: Sam looks.
+`)
+
+	loaded, err := LoadRunStory(storyPath)
+
+	require.NoError(t, err)
+	encoded, err := json.Marshal(loaded.Steps[0].Do[0].Shot)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"rest":false`)
+}
+
+func shotWithoutRestSendsRestNull(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+steps:
+  - do: [{shot: {window: App}}]
+    caption: Sam looks.
+`)
+
+	loaded, err := LoadRunStory(storyPath)
+
+	require.NoError(t, err)
+	encoded, err := json.Marshal(loaded.Steps[0].Do[0].Shot)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"rest":null`)
 }
 
 func consoleWithoutUserFailsNamingStep(t *testing.T) {
@@ -361,6 +415,31 @@ steps:
 	wantActions := []Action{
 		{Click: &Control{Window: "App", Name: "Edit"}},
 		{Pick: &PickedItem{Control: Control{Window: "App"}, Item: "Manual"}},
+		{Shot: &WindowShot{Window: "App"}},
+	}
+	require.Equal(t, wantActions, loaded.Steps[0].Do)
+}
+
+func useWithVideoFalseLeavesEachOfItsActionsOutOfVideo(t *testing.T) {
+	storyPath := writeRunStory(t, `title: T
+who: W
+drivers: {app: [driver]}
+actions: actions.yaml
+steps:
+  - do: [{use: {name: sign-in, video: false}}, {shot: {window: App}}]
+    caption: Sam signs in.
+`)
+	writeActionsFile(t, storyPath, `sign-in:
+  - type: {window: App, name: Password, text: hunter2}
+  - click: {window: App, name: Sign in}
+`)
+
+	loaded, err := LoadRunStory(storyPath)
+	require.NoError(t, err)
+
+	wantActions := []Action{
+		{Type: &TypedText{Control: Control{Window: "App", Name: "Password"}, Text: "hunter2"}, LeftOutOfVideo: true},
+		{Click: &Control{Window: "App", Name: "Sign in"}, LeftOutOfVideo: true},
 		{Shot: &WindowShot{Window: "App"}},
 	}
 	require.Equal(t, wantActions, loaded.Steps[0].Do)

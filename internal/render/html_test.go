@@ -23,10 +23,9 @@ import (
 
 func TestWriteHTML(t *testing.T) {
 	t.Run("blankLineInSummaryStartsParagraph", blankLineInSummaryStartsParagraph)
-	t.Run("onlyTheWindowShotKeepsItsColumn", onlyTheWindowShotKeepsItsColumn)
-	t.Run("windowShotSpansTheFewestColumnsThatHoldItsWidth", windowShotSpansTheFewestColumnsThatHoldItsWidth)
+	t.Run("eachStepHoldsItsCardAfterItsCaption", eachStepHoldsItsCardAfterItsCaption)
 	t.Run("windowShotHasNoAddedTitleBar", windowShotHasNoAddedTitleBar)
-	t.Run("onlyALogCardHasTheVerboseBox", onlyALogCardHasTheVerboseBox)
+	t.Run("onlyALogCardWithAnUnmarkedLineHasTheVerboseBox", onlyALogCardWithAnUnmarkedLineHasTheVerboseBox)
 	t.Run("pageLoadsNoExternalResource", pageLoadsNoExternalResource)
 	t.Run("shotThatIsNoImageFailsWithItsPath", shotThatIsNoImageFailsWithItsPath)
 }
@@ -61,7 +60,7 @@ func writePNG(t *testing.T, path string, width int, height int) {
 	require.NoError(t, shotFile.Close())
 }
 
-func onlyTheWindowShotKeepsItsColumn(t *testing.T) {
+func eachStepHoldsItsCardAfterItsCaption(t *testing.T) {
 	folder := t.TempDir()
 	windowShot := filepath.Join(folder, "window.png")
 	pageShot := filepath.Join(folder, "page.png")
@@ -80,40 +79,13 @@ func onlyTheWindowShotKeepsItsColumn(t *testing.T) {
 	content, err := os.ReadFile(htmlPath)
 	require.NoError(t, err)
 	shown := string(content)
-	figures := strings.Count(shown, "<figure")
-	wideFigures := strings.Count(shown, `<figure class="wide">`)
-	require.Equal(t, 3, figures)
-	require.Equal(t, 2, wideFigures)
+	require.Equal(t, 3, strings.Count(shown, "<figure>"))
 	require.Regexp(t, `<figure>\s*<figcaption>.*</figcaption>\s*<div class="window"><img src="data:image/png;base64,`,
 		shown)
-	require.Regexp(t, `<figure class="wide">\s*<figcaption>.*</figcaption>\s*`+
+	require.Regexp(t, `<figure>\s*<figcaption>.*</figcaption>\s*`+
 		`<div class="browser"><div class="bar">\s*(<svg .*</svg>\s*){3}<span class="addr">http://hello.ziti</span></div>`,
 		shown)
-	require.Regexp(t, `<figure class="wide">\s*<figcaption>.*</figcaption>\s*<div class="term"><div class="bar">`, shown)
-}
-
-func windowShotSpansTheFewestColumnsThatHoldItsWidth(t *testing.T) {
-	folder := t.TempDir()
-	widths := []int{300, 301, 658, 659, 1280}
-	var steps []story.Step
-	for _, width := range widths {
-		shotPath := filepath.Join(folder, fmt.Sprintf("window-%d.png", width))
-		writePNG(t, shotPath, width, 560)
-		steps = append(steps, story.Step{Shot: shotPath, Caption: fmt.Sprintf("The %d px window.", width)})
-	}
-	page := story.Page{Title: "A page", Summary: "Summary.", Tested: "Tested.",
-		Stories: []story.Story{{Anchor: "a", Title: "A story", Who: "Sam.", Steps: steps}}}
-	htmlPath := filepath.Join(folder, "index.html")
-	err := WriteHTML(page, story.Engineer, htmlPath)
-	require.NoError(t, err)
-	content, err := os.ReadFile(htmlPath)
-	require.NoError(t, err)
-
-	figureTags := regexp.MustCompile(`<figure[^>]*>`).FindAllString(string(content), -1)
-
-	want := []string{`<figure>`, `<figure class="span-2">`, `<figure class="span-2">`, `<figure class="wide">`,
-		`<figure class="wide">`}
-	require.Equal(t, want, figureTags)
+	require.Regexp(t, `<figure>\s*<figcaption>.*</figcaption>\s*<div class="term"><div class="bar">`, shown)
 }
 
 func windowShotHasNoAddedTitleBar(t *testing.T) {
@@ -137,10 +109,12 @@ func windowShotHasNoAddedTitleBar(t *testing.T) {
 	require.NotContains(t, shown, "Notepad")
 }
 
-func onlyALogCardHasTheVerboseBox(t *testing.T) {
+func onlyALogCardWithAnUnmarkedLineHasTheVerboseBox(t *testing.T) {
 	folder := t.TempDir()
 	steps := []story.Step{
 		{Log: "app.log", Lines: []story.LogLine{{Text: "started"}}, Caption: "The app starts."},
+		{Log: "marked.log", Lines: []story.LogLine{{Text: "GET / 200", Mark: story.MarkOK}, {Text: "GET /x 500", Mark: story.MarkFailed}},
+			Caption: "The app answers."},
 		{Command: "status", Output: "ok"},
 	}
 	page := story.Page{Title: "A page", Summary: "Summary.", Tested: "Tested.",
@@ -154,6 +128,7 @@ func onlyALogCardHasTheVerboseBox(t *testing.T) {
 
 	require.Equal(t, 1, strings.Count(shown, `<label class="verbose"><input type="checkbox">Verbose</label>`))
 	require.Contains(t, shown, `<div class="bar"><span>app.log</span><label class="verbose">`)
+	require.Contains(t, shown, `<div class="bar"><span>marked.log</span></div>`)
 	require.Contains(t, shown, `<div class="bar"><span>status</span></div>`)
 }
 
@@ -167,17 +142,22 @@ func shotThatIsNoImageFailsWithItsPath(t *testing.T) {
 
 	err := WriteHTML(page, story.Engineer, filepath.Join(folder, "index.html"))
 
-	require.ErrorContains(t, err, "read the size of "+brokenShot)
+	require.ErrorContains(t, err, "read "+brokenShot+" as an image")
 }
 
 func TestLogCardLayout(t *testing.T) {
 	t.Run("longTimeStaysOnOneLineBesideItsWrappedText", longTimeStaysOnOneLineBesideItsWrappedText)
 	t.Run("checkingVerboseShowsEveryLine", checkingVerboseShowsEveryLine)
 	t.Run("checkedVerboseScrollsALongLogInsideItsCard", checkedVerboseScrollsALongLogInsideItsCard)
+	t.Run("longMarkedLogScrollsInsideItsCard", longMarkedLogScrollsInsideItsCard)
+	t.Run("printShowsEveryLineOfALongLog", printShowsEveryLineOfALongLog)
 }
 
-func TestWindowShotLayout(t *testing.T) {
+func TestStepLayout(t *testing.T) {
+	t.Run("captionSitsLeftOfItsCardAtItsTop", captionSitsLeftOfItsCardAtItsTop)
 	t.Run("narrowWindowShotIsDrawnAtItsOwnSize", narrowWindowShotIsDrawnAtItsOwnSize)
+	t.Run("wideWindowShotScalesToTheShotColumn", wideWindowShotScalesToTheShotColumn)
+	t.Run("pageUnder900pxPutsTheCaptionAboveItsCard", pageUnder900pxPutsTheCaptionAboveItsCard)
 }
 
 func TestStoryCollapse(t *testing.T) {
@@ -197,7 +177,7 @@ func threeStories() []story.Story {
 
 func openThreeStoriesInBrowser(t *testing.T) context.Context {
 	t.Helper()
-	return openStoriesInBrowser(t, threeStories())
+	return openStoriesInBrowser(t, threeStories(), 1100)
 }
 
 func onlyTheFirstStoryIsOpen(t *testing.T) {
@@ -287,11 +267,11 @@ func printKeepsTheLightPageUnderTheDarkScheme(t *testing.T) {
 // openInBrowser renders steps as one story and opens the page in a headless browser 1100 px wide, the width of the PDF.
 func openInBrowser(t *testing.T, steps []story.Step) context.Context {
 	t.Helper()
-	return openStoriesInBrowser(t, []story.Story{{Anchor: "a", Title: "A story", Who: "Sam.", Steps: steps}})
+	return openStoriesInBrowser(t, []story.Story{{Anchor: "a", Title: "A story", Who: "Sam.", Steps: steps}}, 1100)
 }
 
-// openStoriesInBrowser renders stories as one page and opens it in a headless browser 1100 px wide.
-func openStoriesInBrowser(t *testing.T, stories []story.Story) context.Context {
+// openStoriesInBrowser renders stories as one page and opens it in a headless browser windowWidth px wide.
+func openStoriesInBrowser(t *testing.T, stories []story.Story, windowWidth int64) context.Context {
 	t.Helper()
 	page := story.Page{Title: "A page", Summary: "Summary.", Tested: "Tested.", Stories: stories}
 	htmlPath := filepath.Join(t.TempDir(), "index.html")
@@ -301,8 +281,27 @@ func openStoriesInBrowser(t *testing.T, stories []story.Story) context.Context {
 	browserContext, cancelBrowser := chromedp.NewContext(allocatorContext)
 	t.Cleanup(cancelBrowser)
 	fileURL := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(htmlPath)}
-	require.NoError(t, chromedp.Do(browserContext, chromedp.EmulateViewport(1100, 800), chromedp.Navigate(fileURL.String())))
+	require.NoError(t, chromedp.Do(browserContext, chromedp.EmulateViewport(windowWidth, 800), chromedp.Navigate(fileURL.String())))
 	return browserContext
+}
+
+type stepBox struct {
+	Left   float64 `json:"left"`
+	Top    float64 `json:"top"`
+	Right  float64 `json:"right"`
+	Bottom float64 `json:"bottom"`
+	Width  float64 `json:"width"`
+}
+
+// captionAndCardBoxes is where the first step's caption and its card (browser, window or log) are drawn.
+func captionAndCardBoxes(t *testing.T, browserContext context.Context) (stepBox, stepBox) {
+	t.Helper()
+	boxes, err := chromedp.Run(browserContext, chromedp.Evaluate[[]stepBox](
+		`Array.from(document.querySelectorAll(".steps > figure:first-child > :is(figcaption, figcaption + div)"),
+			(element) => element.getBoundingClientRect().toJSON())`))
+	require.NoError(t, err)
+	require.Len(t, boxes, 2)
+	return boxes[0], boxes[1]
 }
 
 func checkingVerboseShowsEveryLine(t *testing.T) {
@@ -327,25 +326,55 @@ func checkingVerboseShowsEveryLine(t *testing.T) {
 }
 
 func checkedVerboseScrollsALongLogInsideItsCard(t *testing.T) {
-	var lines []story.LogLine
-	for second := range 40 {
-		lines = append(lines, story.LogLine{Time: fmt.Sprintf("10:00:%02d", second), Text: "GET / 200"})
+	lines := fortyMarkedLines()
+	for index := range 39 {
+		lines[index].Mark = story.Unmarked
 	}
-	lines[39].Mark = story.MarkOK
 	browserContext := openInBrowser(t, []story.Step{{Log: "server.log", Lines: lines, Caption: "The server logs it."}})
-	lineArea := `(() => { const area = document.querySelector(".term ol");
-		return [area.clientHeight, area.scrollHeight]; })()`
 
-	markedArea, err := chromedp.Run(browserContext, chromedp.Evaluate[[]float64](lineArea))
-	require.NoError(t, err)
+	markedArea := logLineArea(t, browserContext)
 	require.NoError(t, chromedp.Do(browserContext, chromedp.Click(chromedp.CSS(".verbose input"))))
-	verboseArea, err := chromedp.Run(browserContext, chromedp.Evaluate[[]float64](lineArea))
-	require.NoError(t, err)
+	verboseArea := logLineArea(t, browserContext)
 
 	require.Less(t, markedArea[0], 60.0, "unchecked, the card holds only its one marked line")
 	require.Equal(t, markedArea[0], markedArea[1])
-	require.LessOrEqual(t, verboseArea[0], 300.0)
+	require.LessOrEqual(t, verboseArea[0], 360.0)
 	require.Greater(t, verboseArea[1], verboseArea[0], "checked, the 40 lines scroll inside the card")
+}
+
+func logLineArea(t *testing.T, browserContext context.Context) []float64 {
+	t.Helper()
+	area, err := chromedp.Run(browserContext, chromedp.Evaluate[[]float64](`(() => {
+		const area = document.querySelector(".term ol"); return [area.clientHeight, area.scrollHeight]; })()`))
+	require.NoError(t, err)
+	return area
+}
+
+func fortyMarkedLines() []story.LogLine {
+	var lines []story.LogLine
+	for second := range 40 {
+		lines = append(lines, story.LogLine{Time: fmt.Sprintf("10:00:%02d", second), Text: "GET / 200", Mark: story.MarkOK})
+	}
+	return lines
+}
+
+func longMarkedLogScrollsInsideItsCard(t *testing.T) {
+	browserContext := openInBrowser(t, []story.Step{{Log: "server.log", Lines: fortyMarkedLines(), Caption: "The server logs it."}})
+
+	area := logLineArea(t, browserContext)
+
+	require.InDelta(t, 360.0, area[0], 2)
+	require.Greater(t, area[1], area[0], "the 40 lines scroll inside the box")
+}
+
+func printShowsEveryLineOfALongLog(t *testing.T) {
+	browserContext := openInBrowser(t, []story.Step{{Log: "server.log", Lines: fortyMarkedLines(), Caption: "The server logs it."}})
+
+	require.NoError(t, chromedp.Do(browserContext, emulatePrintMedia()))
+	area := logLineArea(t, browserContext)
+
+	require.Greater(t, area[0], 900.0, "40 lines of about 25 px each")
+	require.Equal(t, area[0], area[1])
 }
 
 func narrowWindowShotIsDrawnAtItsOwnSize(t *testing.T) {
@@ -358,6 +387,40 @@ func narrowWindowShotIsDrawnAtItsOwnSize(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, 400.0, drawnWidth)
+}
+
+func captionSitsLeftOfItsCardAtItsTop(t *testing.T) {
+	shotPath := filepath.Join(t.TempDir(), "page.png")
+	writePNG(t, shotPath, 1280, 800)
+	browserContext := openInBrowser(t, []story.Step{{Browser: shotPath, URL: "http://hello.ziti", Caption: "The page."}})
+
+	captionBox, cardBox := captionAndCardBoxes(t, browserContext)
+
+	require.Equal(t, 28.0, cardBox.Left-captionBox.Right, "a 28 px gap between the caption column and the card")
+	require.Equal(t, captionBox.Top, cardBox.Top)
+}
+
+func wideWindowShotScalesToTheShotColumn(t *testing.T) {
+	shotPath := filepath.Join(t.TempDir(), "window.png")
+	writePNG(t, shotPath, 1280, 800)
+	browserContext := openInBrowser(t, []story.Step{{Shot: shotPath, Caption: "The window."}})
+
+	_, cardBox := captionAndCardBoxes(t, browserContext)
+
+	// The 1056 px row less the 40 px timeline, the 290 px caption column and the 28 px gap.
+	require.Equal(t, 698.0, cardBox.Width)
+}
+
+func pageUnder900pxPutsTheCaptionAboveItsCard(t *testing.T) {
+	shotPath := filepath.Join(t.TempDir(), "window.png")
+	writePNG(t, shotPath, 400, 560)
+	browserContext := openStoriesInBrowser(t, []story.Story{{Anchor: "a", Title: "A story", Who: "Sam.",
+		Steps: []story.Step{{Shot: shotPath, Caption: "The window."}}}}, 800)
+
+	captionBox, cardBox := captionAndCardBoxes(t, browserContext)
+
+	require.Equal(t, captionBox.Left, cardBox.Left)
+	require.Greater(t, cardBox.Top, captionBox.Bottom)
 }
 
 func longTimeStaysOnOneLineBesideItsWrappedText(t *testing.T) {

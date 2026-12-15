@@ -46,7 +46,7 @@ internal sealed partial class ScreenRecording : IDisposable
     {
         string ffmpeg = FfmpegOnPath();
         // gdigrab's input start is the wall clock of the first frame, which the output's time 0 is.
-        ProcessStartInfo startInfo = new(ffmpeg, ["-hide_banner", "-f", "gdigrab", "-framerate", "15", "-i", "desktop",
+        ProcessStartInfo startInfo = new(ffmpeg, ["-hide_banner", "-f", "gdigrab", "-framerate", "30", "-i", "desktop",
             "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-y", file])
         {
@@ -72,6 +72,7 @@ internal sealed partial class ScreenRecording : IDisposable
 
     public static ScreenRecording Start(string folder)
     {
+        SessionCursor.MoveMouseToShowSuppressed();
         return new ScreenRecording(Path.Combine(folder, $"screen-{Environment.ProcessId}.mkv"));
     }
 
@@ -130,11 +131,17 @@ internal sealed partial class ScreenRecording : IDisposable
         }
     }
 
-    /// <summary>q makes ffmpeg finish the file, which a killed ffmpeg leaves unreadable.</summary>
+    /// <summary>
+    /// q makes ffmpeg finish the file, which a killed ffmpeg leaves unreadable. ffmpeg has already finished it and
+    /// exited 0 when its session left the console, since gdigrab then fails with "Failed to capture image (error 5)".
+    /// </summary>
     public void Dispose()
     {
-        _ffmpeg.StandardInput.Write("q");
-        _ffmpeg.StandardInput.Close();
+        if (!_ffmpeg.HasExited)
+        {
+            _ffmpeg.StandardInput.Write("q");
+            _ffmpeg.StandardInput.Close();
+        }
         if (!_ffmpeg.WaitForExit(_stopTimeout))
         {
             _ffmpeg.Kill();

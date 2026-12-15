@@ -1,10 +1,10 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Threading;
-using FlaUI.Core.Input;
 
 namespace Storytime.WindowsDriver;
 
@@ -13,33 +13,48 @@ internal static class WindowShots
     private static readonly TimeSpan _restPeriod = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan _restTimeout = TimeSpan.FromSeconds(5);
 
-    public static string SaveWindowShot(WindowShot shot, ControlActions actions)
+    public static string SaveWindowShot(WindowShot shot, ControlActions actions, IActionPacing pacing)
     {
         IntPtr hwnd = TitledWindows.ShowTitled(shot.Window);
-        // A control under the cursor shows its hover look.
-        Mouse.Position = Point.Empty;
+        if (!NativeMethods.GetWindowRect(hwnd, out NativeMethods.WindowRect bounds))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"GetWindowRect of window '{shot.Window}' failed");
+        }
+        pacing.MoveCursorOutOfShot(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
         // The text is read before the capture, so the shot is never older than the text expect checks: an app can
         // still be handling the step's click when the shot is asked for (ZDEW's editor joins the tree first, then
         // fades in).
         string text = actions.WindowText(hwnd);
-        using Bitmap captured = CaptureWindowAtRest(hwnd);
-        Rectangle area = new(0, 0, captured.Width, captured.Height);
-        if ((NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlExStyle) & NativeMethods.WsExLayered) != 0)
+        Bitmap captured;
+        if (shot.Rest == false)
         {
-            area = OpaqueArea(captured, shot.Window);
+            // The rest wait can outlast a message that hides itself after a few seconds.
+            captured = WindowCapture.CaptureWindow(hwnd);
         }
-        if (shot.Crop is not null)
+        else
         {
-            Rectangle crop = new(area.X + shot.Crop.X, area.Y + shot.Crop.Y, shot.Crop.Width, shot.Crop.Height);
-            if (!area.Contains(crop))
+            captured = CaptureWindowAtRest(hwnd);
+        }
+        using (captured)
+        {
+            Rectangle area = new(0, 0, captured.Width, captured.Height);
+            if ((NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlExStyle) & NativeMethods.WsExLayered) != 0)
             {
-                throw new ArgumentException($"crop {shot.Crop.X},{shot.Crop.Y} {shot.Crop.Width}x{shot.Crop.Height} is not " +
-                    $"inside window '{shot.Window}', which is {area.Width}x{area.Height}");
+                area = OpaqueArea(captured, shot.Window);
             }
-            area = crop;
+            if (shot.Crop is not null)
+            {
+                Rectangle crop = new(area.X + shot.Crop.X, area.Y + shot.Crop.Y, shot.Crop.Width, shot.Crop.Height);
+                if (!area.Contains(crop))
+                {
+                    throw new ArgumentException($"crop {shot.Crop.X},{shot.Crop.Y} {shot.Crop.Width}x{shot.Crop.Height} is not " +
+                        $"inside window '{shot.Window}', which is {area.Width}x{area.Height}");
+                }
+                area = crop;
+            }
+            using Bitmap cropped = captured.Clone(area, captured.PixelFormat);
+            cropped.Save(shot.Path, ImageFormat.Png);
         }
-        using Bitmap cropped = captured.Clone(area, captured.PixelFormat);
-        cropped.Save(shot.Path, ImageFormat.Png);
         return text;
     }
 

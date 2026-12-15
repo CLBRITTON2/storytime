@@ -16,9 +16,7 @@ steps:
     audience: engineer
   - driver: alex
     do:
-      - open: {url: 'http://127.0.0.1:8643/login'}
-      - type: {window: Grafana, name: Password, from: Get-Content .lab/run/alex.password}
-      - type: {window: Grafana, name: Email or username, text: "alex\n"}
+      - use: {name: grafana-sign-in, with: {user: alex}, video: false}
       - command: |-
           $deadline = (Get-Date).AddMinutes(2)
           $query = 'http://127.0.0.1:8642/api/v1/query?query=rate(checkout_failures_total[30s])'
@@ -46,7 +44,7 @@ steps:
     audience: engineer
   - driver: alex
     do:
-      - use: {name: gitea-sign-in, with: {user: alex, page: '%2Falex%2Fcheckout%2F_edit%2Fmain%2Fconfig.json'}}
+      - use: {name: gitea-sign-in, with: {user: alex, page: '%2Falex%2Fcheckout%2F_edit%2Fmain%2Fconfig.json'}, video: false}
       - type: {window: checkout - Gitea, name: Enter file content here, text: "{\n\"timeout_ms\": 2000"}
       - type: {window: checkout - Gitea, name: Update config.json, text: Wait 2 s for the payment provider again}
       - click: {window: checkout - Gitea, id: commit-button}

@@ -124,7 +124,7 @@ func engineerShowsEveryStep(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(outDir, "index.html"))
 	require.NoError(t, err)
 	page := string(content)
-	require.Contains(t, page, `<div class="bar"><span>Proxy log, 127.0.0.1:3161</span><label class="verbose">`)
+	require.Contains(t, page, `<div class="bar"><span>Proxy log, 127.0.0.1:3161</span></div>`)
 	require.Contains(t, page, `<span class="time">16:19:40</span><span class="failed">controller: no login</span>`)
 	require.Contains(t, page, `<span class="time">16:19:41</span><span class="ok">controller: allowed</span>`)
 	require.Contains(t, page, `<b class="num">2</b>The proxy log shows the controller.`)

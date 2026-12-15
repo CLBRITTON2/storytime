@@ -20,8 +20,9 @@ import (
 )
 
 // TestMain lets the test binary stand in for a story's shell and driver when STORYTIME_TEST_HELPER is set: its first
-// argument says which. A driver's next argument, when given and not --video, is the URL of the page its shots show,
-// and --video <folder> at the end is the one a recorded run appends.
+// argument says which. A driver's next argument driver.ts, when given, makes the runner take it for a web driver. Its
+// next argument, when given and not --video, is the URL of the page its shots show, and --video <folder> at the end is
+// the one a recorded run appends.
 func TestMain(m *testing.M) {
 	if os.Getenv("STORYTIME_TEST_HELPER") == "" {
 		os.Exit(m.Run())
@@ -34,6 +35,9 @@ func TestMain(m *testing.M) {
 	if len(driverArgs) >= 2 && driverArgs[len(driverArgs)-2] == "--video" {
 		videoFolder = driverArgs[len(driverArgs)-1]
 		driverArgs = driverArgs[:len(driverArgs)-2]
+	}
+	if len(driverArgs) > 0 && driverArgs[0] == "driver.ts" {
+		driverArgs = driverArgs[1:]
 	}
 	pageURL := ""
 	if len(driverArgs) > 0 {
@@ -93,20 +97,22 @@ func runFakeShell(command string) int {
 // runFakeDriver fails a click on the control with id "missing" and a console move to the user "nobody", writes the
 // text "a token" to a download's path, writes what a type types to typed.txt, replies to window_text with "secret
 // JBSWY3DP", writes a shot's path and replies with the text "Hello from the window, shot <n>", where n counts the shots
-// taken, and with pageURL, and succeeds at everything else. Given a videoFolder, it first records ffmpeg's 10 s test
-// pattern there and names it in every reply, and an open records a new one, as a web driver records each page it opens.
+// taken, and with pageURL, and succeeds at everything else. A click on the control with id "enter" loads a page for
+// 1.5 s, which window_text waits for and a shot shows as the text "Loading". An open takes 2 s and a front 1 s and adds a line to
+// fronted.txt. Given a videoFolder, it first records ffmpeg's 10 s test pattern there and names it in every reply. Once
+// its stdin closes it adds "driver stopped" to events.txt.
 func runFakeDriver(pageURL string, videoFolder string) int {
 	var recording *Recording
 	if videoFolder != "" {
-		started, err := recordTestPattern(filepath.Join(videoFolder, "fake.mkv"))
+		started, err := recordTestPattern(filepath.Join(videoFolder, fmt.Sprintf("fake-%d.mkv", os.Getpid())))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		recording = started
 	}
-	openCount := 0
 	shotCount := 0
+	var pageLoaded time.Time
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request driverRequest
@@ -124,6 +130,9 @@ func runFakeDriver(pageURL string, videoFolder string) int {
 			}
 			if control.ID == "missing" {
 				reply = DriverReply{ID: request.ID, Error: "no control with id missing"}
+			}
+			if control.ID == "enter" {
+				pageLoaded = time.Now().Add(1500 * time.Millisecond)
 			}
 		case story.ConsoleAction:
 			var console story.ConsoleUser
@@ -156,6 +165,7 @@ func runFakeDriver(pageURL string, videoFolder string) int {
 				return 1
 			}
 		case WindowTextAction:
+			time.Sleep(time.Until(pageLoaded))
 			reply.Text = "secret JBSWY3DP"
 		case story.LaunchAction:
 			var launch story.ProgramLaunch
@@ -169,14 +179,18 @@ func runFakeDriver(pageURL string, videoFolder string) int {
 				return 1
 			}
 		case story.OpenAction:
-			if videoFolder != "" {
-				openCount++
-				opened, err := recordTestPattern(filepath.Join(videoFolder, fmt.Sprintf("opened-%d.mkv", openCount)))
-				if err != nil {
-					fmt.Fprintln(os.Stderr, err)
-					return 1
-				}
-				recording = opened
+			time.Sleep(2 * time.Second)
+		case FrontAction:
+			time.Sleep(time.Second)
+			fronted, err := os.OpenFile("fronted.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			_, writeErr := fronted.WriteString("front\n")
+			if err := errors.Join(writeErr, fronted.Close()); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
 			}
 		case story.ShotAction:
 			var shot ShotRequest
@@ -190,6 +204,9 @@ func runFakeDriver(pageURL string, videoFolder string) int {
 			}
 			shotCount++
 			windowText := fmt.Sprintf("Hello from the window, shot %d", shotCount)
+			if time.Now().Before(pageLoaded) {
+				windowText = "Loading"
+			}
 			reply = DriverReply{ID: request.ID, OK: true, Files: []string{shot.Path}, Text: windowText, URL: pageURL}
 		}
 		if reply.OK {
@@ -201,6 +218,16 @@ func runFakeDriver(pageURL string, videoFolder string) int {
 			return 1
 		}
 		fmt.Println(string(encoded))
+	}
+	events, err := os.OpenFile("events.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	_, writeErr := events.WriteString("driver stopped\n")
+	if err := errors.Join(writeErr, events.Close()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	return 0
 }
@@ -232,6 +259,7 @@ func TestRun(t *testing.T) {
 	t.Run("typeFromTypesOutputOfCommandThatSawWindowText", typeFromTypesOutputOfCommandThatSawWindowText)
 	t.Run("typeFromCommandExitingNonZeroFailsWithExitCodeAndStderr", typeFromCommandExitingNonZeroFailsWithExitCodeAndStderr)
 	t.Run("typeFromCommandPrintingNothingFailsStep", typeFromCommandPrintingNothingFailsStep)
+	t.Run("driverStopsBeforeTeardown", driverStopsBeforeTeardown)
 }
 
 // writeStory writes a story whose shell and drivers are this test binary, with the given setup, teardown and steps.
@@ -280,6 +308,24 @@ steps:
 	require.Equal(t, wantSteps, gotSteps)
 	gotAnchor := page.Stories[0].Anchor
 	require.Equal(t, "story", gotAnchor)
+}
+
+func driverStopsBeforeTeardown(t *testing.T) {
+	storyPath := writeStory(t, `{app: [%[1]s, driver]}`, `teardown: [append events.txt teardown]
+steps:
+  - do:
+      - click: {window: App, id: start}
+      - shot: {window: App}
+    expect: Hello
+    caption: Sam starts the app.
+`)
+
+	err := Run(storyPath, filepath.Join(filepath.Dir(storyPath), "out"))
+	require.NoError(t, err)
+
+	events, err := os.ReadFile(filepath.Join(filepath.Dir(storyPath), "events.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "driver stopped\nteardown\n", string(events))
 }
 
 func failedStepRunsTeardown(t *testing.T) {

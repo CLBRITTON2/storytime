@@ -50,6 +50,8 @@ type Action struct {
 	Download *FileDownload  `yaml:"download,omitempty"`
 	Launch   *ProgramLaunch `yaml:"launch,omitempty"`
 	Use      *ActionUse     `yaml:"use,omitempty"`
+	// LeftOutOfVideo marks an action that came from a use with video false: a recorded run cuts its time from the video.
+	LeftOutOfVideo bool `yaml:"-"`
 }
 
 type PageOpen struct {
@@ -78,6 +80,9 @@ type ConsoleUser struct {
 type ActionUse struct {
 	Name string            `yaml:"name"`
 	With map[string]string `yaml:"with"`
+	// Video false leaves the actions' time out of a recorded run's video, as a command's is: a sign-in the video must
+	// not show still runs.
+	Video *bool `yaml:"video"`
 }
 
 // namedActions is an actions file: each name holds a list of actions.
@@ -112,6 +117,8 @@ type WindowShot struct {
 	Mark []string `yaml:"mark,omitempty" json:"mark"`
 	// The Windows driver refuses ShotHeightWindow.
 	Height ShotHeight `yaml:"height,omitempty" json:"height"`
+	// Nil keeps the Windows driver's rest wait. The web driver refuses Rest.
+	Rest *bool `yaml:"rest,omitempty" json:"rest"`
 }
 
 type ShotHeight string
@@ -298,6 +305,11 @@ func expandUses(listed []Action, actions namedActions) ([]Action, string) {
 		if problem != "" {
 			return nil, fmt.Sprintf("action %d: use %q: %s", index+1, action.Use.Name, problem)
 		}
+		if action.Use.Video != nil && !*action.Use.Video {
+			for usedIndex := range used {
+				used[usedIndex].LeftOutOfVideo = true
+			}
+		}
 		expanded = append(expanded, used...)
 	}
 	return expanded, ""
@@ -414,6 +426,9 @@ func actionProblem(action Action) string {
 		}
 		if height := action.Shot.Height; height != ShotHeightContent && height != ShotHeightWindow {
 			return fmt.Sprintf("shot height is %q, and the one height a shot takes is %q", height, ShotHeightWindow)
+		}
+		if rest := action.Shot.Rest; rest != nil && *rest {
+			return "shot rest is true, and the one rest a shot takes is false"
 		}
 	case BrowseAction:
 		if action.Browse.URL == "" || action.Browse.Width <= 0 || action.Browse.Height <= 0 {

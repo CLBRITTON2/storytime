@@ -13,6 +13,7 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/CLBRITTON2/storytime/internal/story"
@@ -43,7 +44,6 @@ type storyCard struct {
 type stepCard struct {
 	Number        int
 	Image         template.URL
-	Columns       int
 	URL           string
 	Bar           string
 	HasVerboseBox bool
@@ -82,11 +82,11 @@ func WriteHTML(page story.Page, audience story.Audience, htmlPath string) error 
 }
 
 func stepCardOf(step story.Step, number int) (stepCard, error) {
-	card := stepCard{Number: number, Columns: 3, Caption: proseHTML(step.Caption)}
+	card := stepCard{Number: number, Caption: proseHTML(step.Caption)}
 	var err error
 	switch step.Kind() {
 	case story.ShotStep:
-		card.Image, card.Columns, err = windowShot(step.Shot)
+		card.Image, err = windowShot(step.Shot)
 	case story.BrowserStep:
 		var content []byte
 		content, err = os.ReadFile(step.Browser)
@@ -94,7 +94,7 @@ func stepCardOf(step story.Step, number int) (stepCard, error) {
 		card.URL = step.URL
 	case story.LogStep:
 		card.Bar = step.Log
-		card.HasVerboseBox = true
+		card.HasVerboseBox = slices.ContainsFunc(step.Lines, func(line story.LogLine) bool { return line.Mark == story.Unmarked })
 		card.Lines = step.Lines
 	case story.CommandStep:
 		card.Bar = step.Command
@@ -118,23 +118,16 @@ func dataURL(imagePath string, content []byte) template.URL {
 	return template.URL("data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(content))
 }
 
-// A shot wider than the whole row is the one drawn smaller than its own size.
-func windowShot(shotPath string) (template.URL, int, error) {
+// A file that is no image fails here, where the page would draw it as a broken image.
+func windowShot(shotPath string) (template.URL, error) {
 	content, err := os.ReadFile(shotPath)
 	if err != nil {
-		return "", 0, err
+		return "", err
 	}
-	size, _, err := image.DecodeConfig(bytes.NewReader(content))
-	if err != nil {
-		return "", 0, fmt.Errorf("read the size of %s: %w", shotPath, err)
+	if _, _, err := image.DecodeConfig(bytes.NewReader(content)); err != nil {
+		return "", fmt.Errorf("read %s as an image: %w", shotPath, err)
 	}
-	columns := 1
-	// page.html.tmpl lays out a 1056 px row as three 340 px columns with 18 px gaps, and a step's first 40 px hold
-	// its number and timeline: a shot has 300 px in one column, 658 px in two and 1016 px in the whole row.
-	for columns < 3 && size.Width > columns*340+(columns-1)*18-40 {
-		columns++
-	}
-	return dataURL(shotPath, content), columns, nil
+	return dataURL(shotPath, content), nil
 }
 
 func proseHTML(text string) template.HTML {

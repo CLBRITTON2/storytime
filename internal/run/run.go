@@ -32,6 +32,11 @@ type runner struct {
 	// ffmpegPath is the ffmpeg program of a recorded run, empty when the run records nothing.
 	ffmpegPath string
 	videoParts []videoPart
+	// videoFrom is where the video's next part starts: when the last action the video shows or cuts ended.
+	videoFrom time.Time
+	// frontDriver names the web driver whose window is in front of the other web drivers' windows.
+	frontDriver string
+	lastActionLeftOut bool
 }
 
 // actionsHeld are the actions a recorded run holds for actionHold after.
@@ -44,17 +49,31 @@ func Run(storyPath string, outDir string) error {
 	return runAndWriteManifest(storyPath, outDir, "")
 }
 
-// RunWithVideo runs the story file as Run does while its drivers record, and joins the parts of their recordings that
-// show each driver action into <outDir>/<anchor>.webm with the ffmpeg program at ffmpegPath. A command or log adds
-// nothing.
+// RunWithVideo runs the story file as Run does while its drivers record, and joins their recordings from the first
+// driver action to the last into <outDir>/<anchor>.webm with the ffmpeg program at ffmpegPath. The video leaves out
+// the time of each command, log and use with video false.
 func RunWithVideo(storyPath string, outDir string, ffmpegPath string) error {
 	return runAndWriteManifest(storyPath, outDir, ffmpegPath)
+}
+
+func isWebDriver(commandLine []string) bool {
+	return slices.ContainsFunc(commandLine, func(argument string) bool { return filepath.Base(argument) == "driver.ts" })
 }
 
 func runAndWriteManifest(storyPath string, outDir string, ffmpegPath string) error {
 	runStory, err := story.LoadRunStory(storyPath)
 	if err != nil {
 		return err
+	}
+	// gdigrab records only the console session's screen.
+	if ffmpegPath != "" && slices.ContainsFunc(slices.Collect(maps.Values(runStory.Drivers)), isWebDriver) {
+		shown, err := inConsoleSession()
+		if err != nil {
+			return err
+		}
+		if !shown {
+			return errors.New("-video records the screen, so run storytime in the session shown on the screen")
+		}
 	}
 	absoluteStoryPath, err := filepath.Abs(storyPath)
 	if err != nil {
@@ -86,9 +105,10 @@ func runAndWriteManifest(storyPath string, outDir string, ffmpegPath string) err
 		}
 	}
 	steps, stepsErr := storyRunner.runSetupAndSteps()
-	teardownErr := storyRunner.runTeardown()
+	// A teardown can move another session to the console, which ends a recording there before its driver stops it.
 	stopErr := storyRunner.stopDrivers()
-	if err := errors.Join(stepsErr, teardownErr, stopErr, runLog.Close()); err != nil {
+	teardownErr := storyRunner.runTeardown()
+	if err := errors.Join(stepsErr, stopErr, teardownErr, runLog.Close()); err != nil {
 		return err
 	}
 	manifest := story.Story{
@@ -136,6 +156,7 @@ func (r *runner) runSetupAndSteps() ([]story.Step, error) {
 		}
 		r.drivers[name] = started
 	}
+	r.videoFrom = time.Now()
 	var steps []story.Step
 	var stepErr error
 	for index, step := range r.runStory.Steps {
@@ -197,13 +218,26 @@ func (r *runner) runStep(step story.RunStep, number int) (story.Step, error) {
 		logStart = r.logStarts[last.Log.File]
 	}
 	stepDriver := r.drivers[step.Driver]
-	actionStarted := time.Now()
+	windowBehind := step.Driver != r.frontDriver && isWebDriver(r.runStory.Drivers[step.Driver])
+	if r.ffmpegPath != "" && windowBehind {
+		if _, err := CallDriver(stepDriver, FrontAction, NoArgs{}); err != nil {
+			return story.Step{}, fmt.Errorf("%s: %w", FrontAction, err)
+		}
+		r.frontDriver = step.Driver
+		r.videoFrom = time.Now()
+	}
 	for _, action := range step.Do[:len(step.Do)-1] {
+		if err := r.cutUntilWindowShown(action, stepDriver); err != nil {
+			return story.Step{}, fmt.Errorf("%s: %w", action.Name(), err)
+		}
 		requestIDBefore := lastRequestID(stepDriver)
 		if err := r.runAction(action, stepDriver); err != nil {
 			return story.Step{}, fmt.Errorf("%s: %w", action.Name(), err)
 		}
-		actionStarted = r.addVideoPart(stepDriver, requestIDBefore, actionStarted)
+		r.addVideoPart(action, stepDriver, requestIDBefore)
+	}
+	if err := r.cutUntilWindowShown(last, stepDriver); err != nil {
+		return story.Step{}, fmt.Errorf("%s: %w", last.Name(), err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -212,7 +246,7 @@ func (r *runner) runStep(step story.RunStep, number int) (story.Step, error) {
 		if err != nil {
 			return story.Step{}, fmt.Errorf("%s: %w", last.Name(), err)
 		}
-		actionStarted = r.addVideoPart(stepDriver, requestIDBefore, actionStarted)
+		r.addVideoPart(last, stepDriver, requestIDBefore)
 		card.Caption = step.Caption
 		card.Audience = step.Audience
 		unmet := ""
@@ -225,7 +259,7 @@ func (r *runner) runStep(step story.RunStep, number int) (story.Step, error) {
 			// A page can finish drawing only as the shot is taken (Grafana's panels), so its passed shot holds too.
 			if r.ffmpegPath != "" && last.Shot != nil {
 				time.Sleep(actionHold)
-				r.addVideoPart(stepDriver, requestIDBefore, actionStarted)
+				r.addVideoPart(last, stepDriver, requestIDBefore)
 			}
 			return card, nil
 		}
@@ -255,6 +289,8 @@ func (r *runner) runAction(action story.Action, stepDriver *Driver) error {
 		_, err = CallDriver(stepDriver, action.Name(), *action.Console)
 	case story.OpenAction:
 		_, err = CallDriver(stepDriver, action.Name(), *action.Open)
+		// The new tab is blank until its page loads, which the open waits for, so the video cuts to the loaded page.
+		r.videoFrom = time.Now()
 	case story.DownloadAction:
 		_, err = CallDriver(stepDriver, action.Name(), *action.Download)
 	case story.LaunchAction:
@@ -262,20 +298,27 @@ func (r *runner) runAction(action story.Action, stepDriver *Driver) error {
 	case story.CommandAction:
 		_, err = r.runShellCommand(action.Command)
 	}
-	heldForViewer := r.ffmpegPath != "" && slices.Contains(actionsHeld, action.Name())
-	if err == nil && heldForViewer {
+	shownInVideo := r.ffmpegPath != "" && !action.LeftOutOfVideo
+	if err == nil && shownInVideo && slices.Contains(actionsHeld, action.Name()) {
 		time.Sleep(actionHold)
 	}
 	return err
 }
 
-// Each part shows one recording, since a web driver records each page it opens in a file of its own.
-func (r *runner) addVideoPart(stepDriver *Driver, requestIDBefore int, actionStarted time.Time) time.Time {
+// addVideoPart adds the time since videoFrom to the video when the action went to a recording driver, and cuts it
+// otherwise. Each part shows one recording, since each driver records to a file of its own.
+func (r *runner) addVideoPart(action story.Action, stepDriver *Driver, requestIDBefore int) {
 	now := time.Now()
-	if stepDriver == nil || stepDriver.videoRequestID <= requestIDBefore {
-		return now
+	from := r.videoFrom
+	r.videoFrom = now
+	r.lastActionLeftOut = action.LeftOutOfVideo
+	if action.LeftOutOfVideo {
+		return
 	}
-	shown := videoPart{Recording: *stepDriver.video, From: actionStarted, To: now}
+	if stepDriver == nil || stepDriver.videoRequestID <= requestIDBefore {
+		return
+	}
+	shown := videoPart{Recording: *stepDriver.video, From: from, To: now}
 	last := len(r.videoParts) - 1
 	extendsLast := last >= 0 && r.videoParts[last].Recording == shown.Recording && r.videoParts[last].To.Equal(shown.From)
 	if extendsLast {
@@ -283,7 +326,37 @@ func (r *runner) addVideoPart(stepDriver *Driver, requestIDBefore int, actionSta
 	} else {
 		r.videoParts = append(r.videoParts, shown)
 	}
-	return now
+}
+
+// cutUntilWindowShown waits, after an action left out of the video, for the window the next action names, and cuts the
+// wait from the video too: a sign-in's last Enter loads the next page after its type returns, and the video would show
+// the sign-in form until then.
+func (r *runner) cutUntilWindowShown(next story.Action, stepDriver *Driver) error {
+	window := windowOf(next)
+	if !r.lastActionLeftOut || window == "" {
+		return nil
+	}
+	if _, err := CallDriver(stepDriver, WindowTextAction, WindowTextRequest{Window: window}); err != nil {
+		return fmt.Errorf("wait for window %q after the actions left out of the video: %w", window, err)
+	}
+	r.videoFrom = time.Now()
+	return nil
+}
+
+func windowOf(action story.Action) string {
+	switch {
+	case action.Click != nil:
+		return action.Click.Window
+	case action.Type != nil:
+		return action.Type.Window
+	case action.Pick != nil:
+		return action.Pick.Window
+	case action.Shot != nil:
+		return action.Shot.Window
+	case action.Download != nil:
+		return action.Download.Window
+	}
+	return ""
 }
 
 func lastRequestID(stepDriver *Driver) int {

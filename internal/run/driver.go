@@ -56,6 +56,10 @@ const CloseOpenedWindowsAction story.ActionName = "close_opened_windows"
 // story action: a type with from sends it.
 const WindowTextAction story.ActionName = "window_text"
 
+// FrontAction asks a web driver that records to put its window in front of the other drivers' windows. A recorded run
+// sends it before a step of a web driver whose window is not in front; it is never a story action.
+const FrontAction story.ActionName = "front"
+
 type WindowTextRequest struct {
 	Window string `json:"window"`
 }
