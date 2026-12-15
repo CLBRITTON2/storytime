@@ -18,7 +18,8 @@ internal static class TitledWindows
 
     /// <summary>
     /// Found with EnumWindows, since an app whose window is in the tray has no main window handle. Visible windows come
-    /// before hidden ones.
+    /// before hidden ones, and a hidden one counts only when it can be an app window: a program just launched has
+    /// hidden helpers, such as Notepad's `GDI+ Window (Notepad.exe)`, before its main window shows.
     /// </summary>
     public static IReadOnlyList<IntPtr> FindTitled(string titlePart)
     {
@@ -32,7 +33,7 @@ internal static class TitledWindows
                 {
                     visible.Add(hwnd);
                 }
-                else
+                else if (CanBeAppWindow(hwnd))
                 {
                     hidden.Add(hwnd);
                 }
@@ -40,6 +41,18 @@ internal static class TitledWindows
         }
         visible.AddRange(hidden);
         return visible;
+    }
+
+    /// <summary>
+    /// Ziti Desktop Edge's hidden window has a system menu but no caption, and the GDI+ helper is a bare popup.
+    /// </summary>
+    private static bool CanBeAppWindow(IntPtr hwnd)
+    {
+        int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlStyle);
+        int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlExStyle);
+        bool appLike = (style & NativeMethods.WsCaption) != 0 || (style & NativeMethods.WsSysMenu) != 0
+            || (exStyle & NativeMethods.WsExAppWindow) != 0;
+        return appLike && (exStyle & NativeMethods.WsExToolWindow) == 0;
     }
 
     public static List<IntPtr> TopLevelWindows()

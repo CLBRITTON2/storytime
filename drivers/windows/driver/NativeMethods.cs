@@ -9,8 +9,18 @@ internal static class NativeMethods
 {
     public const int SwShowNoActivate = 4;
     public const int SwShowNa = 8;
+    public const int GwlStyle = -16;
     public const int GwlExStyle = -20;
+    public const int WsPopup = unchecked((int)0x80000000);
+    public const int WsVisible = 0x10000000;
+    public const int WsClipSiblings = 0x4000000;
+    public const int WsCaption = 0xC00000;
+    public const int WsSysMenu = 0x80000;
+    public const int WsExToolWindow = 0x80;
+    public const int WsExAppWindow = 0x40000;
     public const int WsExLayered = 0x80000;
+    public const int WmDestroy = 0x0002;
+    public const uint WmClose = 0x0010;
     public const int WtsUserName = 5;
     public const int WtsConnectState = 8;
     public const int WtsDisconnected = 4;

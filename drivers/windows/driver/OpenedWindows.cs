@@ -17,7 +17,6 @@ internal sealed class OpenedWindows(UIA3Automation automation)
 {
     public static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _pollInterval = TimeSpan.FromMilliseconds(250);
-    private const uint _wmClose = 0x0010;
     private readonly HashSet<IntPtr> _atStart = [.. TitledWindows.TopLevelWindows()];
 
     /// <summary>The driver's own windows are never closed.</summary>
@@ -41,7 +40,7 @@ internal sealed class OpenedWindows(UIA3Automation automation)
             {
                 window.Patterns.Window.Pattern.Close();
             }
-            else if (!NativeMethods.PostMessage(hwnd, _wmClose, IntPtr.Zero, IntPtr.Zero))
+            else if (!NativeMethods.PostMessage(hwnd, NativeMethods.WmClose, IntPtr.Zero, IntPtr.Zero))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), $"PostMessage WM_CLOSE to window '{opened[hwnd]}' failed");
             }
